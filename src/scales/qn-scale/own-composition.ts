@@ -76,8 +76,8 @@ const LEAN_FAT_SUM_TOLERANCE = 0.2 + 1e-9;
  * user it was matched to, or null when it does (#331).
  *
  * The scale computes it for the profile in the visit frame we sent (age,
- * height in mm, sex; its BMI in 0x15 fits the height we sent, not the app's),
- * and for nothing else we can check. So it is used only when the scale
+ * height in whole cm as mm, sex; its BMI in 0x15 fits the height we sent, not
+ * the app's), and for nothing else we can check. So it is used only when the scale
  * accepted that profile and measured after accepting it (a live frame after
  * the acceptance, or its first answer to the 0x22 at least
  * MEASURED_ANSWER_MIN_MS after it: the scale sends nothing during its BIA,

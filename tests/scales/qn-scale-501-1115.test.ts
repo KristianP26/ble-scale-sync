@@ -115,6 +115,9 @@ describe('the two CS10G sessions of 2026-11-15 through the session, as the adapt
       info.mockRestore();
     }
   };
+  const ACCEPTED_DRY =
+    "QN: dry run of the scale's own composition (not exported): gate says accepted; " +
+    'without the ble.qn_algorithm check: accepted; plausibility: ok (#501)';
   const dryRun = (lines: string[]): string =>
     lines.find((l) => l.startsWith("QN: dry run of the scale's own composition"))!;
 
@@ -143,8 +146,8 @@ describe('the two CS10G sessions of 2026-11-15 through the session, as the adapt
       "QN: the 0xb1 came in 3 parts; the scale's own body composition in it is read but not " +
         'exported yet (#501)',
     );
-    // The live frame is read; the height of the fixture profile does not fit the BMI today.
-    expect(dryRun(debug)).toContain("gate says the scale's BMI does not fit the height sent to it");
+    // The live frame is read and the whole-cm height sent fits the BMI of the record (D119).
+    expect(dryRun(debug)).toBe(ACCEPTED_DRY);
   });
 
   it('puts the 21:00 weigh-in together as well, and says it had no live weight', async () => {

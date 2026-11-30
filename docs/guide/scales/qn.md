@@ -40,7 +40,7 @@ Its `proto` value is the byte ble-scale-sync used for the handshake, and the tex
 ## Setup
 
 1. Set `ble.scale_mac` to the scale's address (`scan` lists it).
-2. Make the first user in `config.yaml` the first user in the vendor app, with the same `birth_date`, `height`, `gender` and `is_athlete`. Several options below send that user's profile to the scale.
+2. Make the first user in `config.yaml` the first user in the vendor app, with the same `birth_date`, `height`, `gender` and `is_athlete`. Several options below send that user's profile to the scale, with the height sent in whole centimetres, as the vendor app does.
 3. Set that user's `last_known_weight`, or a `weight_range` narrow enough that its middle is close to their weight. The scale is sent that number as a weight anchor before the weigh-in.
 4. Weigh in and stay on the scale until its display shows the results.
 
@@ -113,7 +113,7 @@ The scale measures body composition for about 14 seconds after the weight settle
 
 The scale computes body fat, water, muscle, bone, visceral fat, BMR and body age for the profile it was sent. These are exported, with body age as metabolic age, when both hold:
 
-- the weigh-in is matched to a user with exactly the age, height and sex of that profile;
+- the weigh-in is matched to a user with exactly the age, sex and whole-centimetre height of that profile;
 - the scale measured after it accepted the profile.
 
 The log then says `QN: using the scale's own body composition for this weigh-in (#331)`. Otherwise it names the reason and the weigh-in gets the [BMI estimate](/body-composition#body-fat-fallback-deurenberg). With several users, only the first user can get the scale's values. The scale has no athlete mode.

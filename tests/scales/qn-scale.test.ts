@@ -3118,6 +3118,39 @@ describe('AE02 dispatch (#75, #235)', () => {
         expect(writes.filter((w) => w[0] === 0xa2)).toEqual([]);
       });
 
+      // #501, D119: a configured height with a fraction goes out in whole
+      // centimetres on every path that sends the vendor profile frame, as the
+      // vendor apps do. 182.4 cm is the 182 cm of PROFILE_2A.
+      it.each([
+        ['18-byte, ble.qn_user_key', INFO_461, physiq, { qnUserKey: 1000 }],
+        ['19-byte, ble.qn_user_key', ARBOLEAF_2A_INFO, arboleaf2a, { qnUserKey: 1000 }],
+        ['19-byte, ble.qn_weight_ack', ARBOLEAF_2A_INFO, arboleaf2a, { qnWeightAck: true }],
+      ] as const)(
+        'sends a height with a fraction in whole centimetres on the %s path',
+        async (_name, info, opts, config) => {
+          const debug = vi.spyOn(bleLog, 'debug').mockImplementation(() => {});
+          try {
+            const adapter = makeAdapter();
+            adapter.configure(config);
+            const writes = await driveHandshake(
+              adapter,
+              info,
+              defaultProfile({ age: 51, height: 182.4, lastKnownWeight: 74.05 }),
+              opts,
+            );
+            expect(profileFrames(writes)).toEqual([PROFILE_2A]);
+            const lines = debug.mock.calls.map((c) => String(c[0]));
+            expect(
+              lines.filter(
+                (l) => l.startsWith('QN: A00D profile frame') && /height 1820 mm,/.test(l),
+              ),
+            ).toHaveLength(1);
+          } finally {
+            debug.mockRestore();
+          }
+        },
+      );
+
       it.each([
         ['18-byte #461', INFO_461],
         ['18-byte ES-26M', makeEs26mScaleInfo()],
@@ -3308,6 +3341,32 @@ describe('AE02 dispatch (#75, #235)', () => {
                 'no (ble.qn_user_key, 20-byte dialect, #463)',
             );
             expect(lines.filter((l) => l.includes('is not used on this dialect'))).toEqual([]);
+          } finally {
+            debug.mockRestore();
+          }
+        });
+
+        // #501, D119: 180.4 cm goes out as 1800 mm, the whole-cm height the app sends.
+        it('sends a height with a fraction in whole centimetres', async () => {
+          const debug = vi.spyOn(bleLog, 'debug').mockImplementation(() => {});
+          try {
+            const adapter = makeAdapter();
+            adapter.configure({ qnUserKey: 1000 });
+            const writes = await driveTimed(
+              adapter,
+              [...HANDSHAKE_501, { frame: REFUSED_501, advance: 500 }],
+              defaultProfile({ age: 40, height: 180.4, lastKnownWeight: 78 }),
+            );
+            const [visit] = profileFrames(writes.map((w) => w.data));
+            expect([visit[8], visit[9]]).toEqual([0x07, 0x08]);
+            expect(visit).toEqual(buildUserProfileFrame(40, 180, 'male', { key: 1000 }));
+            expect(
+              debug.mock.calls
+                .map((c) => String(c[0]))
+                .filter(
+                  (l) => l.startsWith('QN: A00D profile frame') && l.includes('height 1800 mm,'),
+                ),
+            ).toHaveLength(1);
           } finally {
             debug.mockRestore();
           }
@@ -5446,10 +5505,45 @@ describe('buildUserProfileFrame (#331)', () => {
     expect(female[12]).toBe((male[12] + 1) & 0xff);
   });
 
-  it('rounds the height to whole millimetres and clamps the age to a byte', () => {
+  it('clamps the age to a byte', () => {
     const f = buildUserProfileFrame(300, 182.04);
     expect(f[7]).toBe(0xff);
     expect([f[8], f[9]]).toEqual([0x07, 0x1c]);
+  });
+
+  // #501, D119: the vendor app sends the profile's height in whole centimetres,
+  // as millimetres (cm x 10); a fraction of a centimetre is rounded, never sent.
+  it('sends the height in whole centimetres, as millimetres', () => {
+    const whole = buildUserProfileFrame(51, 182);
+    // 182.4 and 181.6 are 182 cm; 71.7 in is 182.118 cm, which the old
+    // millimetre rounding sent as 1821.
+    for (const cm of [182.4, 181.6, 182.04, 71.7 * 2.54]) {
+      const f = buildUserProfileFrame(51, cm);
+      expect([f[8], f[9]]).toEqual([0x07, 0x1c]);
+      expect(f).toEqual(whole);
+    }
+  });
+
+  it('rounds half a centimetre up and stays on a multiple of ten', () => {
+    const mm = (cm: number): number => {
+      const f = buildUserProfileFrame(51, cm);
+      return (f[8] << 8) | f[9];
+    };
+    expect(mm(177.5)).toBe(1780);
+    expect(mm(177.49)).toBe(1770);
+    // 75 in is 190.5 cm.
+    expect(mm(75 * 2.54)).toBe(1910);
+    expect(mm(177)).toBe(1770);
+  });
+
+  it('clamps the height to the frame and keeps its checksum', () => {
+    const mm = (cm: number): number => {
+      const f = buildUserProfileFrame(51, cm);
+      expect(hasValidSumChecksum(f)).toBe(true);
+      return (f[8] << 8) | f[9];
+    };
+    expect(mm(1e9)).toBe(0xffff);
+    expect(mm(-5)).toBe(0);
   });
 
   it("falls back to openScale's age and height for a non-finite input", () => {
@@ -6391,12 +6485,23 @@ describe("20-byte dialect: the scale's own body composition (#331)", () => {
         );
       });
 
-      it("rejects a fractional-cm height the way the reporter's visit sent it (hypothesis)", async () => {
-        // Half a centimetre over the whole-cm height moves the BMI by more than the gate's 0.1.
+      // The visit carries whole centimetres (D119): a fraction of a centimetre
+      // rounds to the height the BMI fits, a whole centimetre more does not.
+      it('takes a profile height that rounds to the one the BMI fits, as the app sends it', async () => {
         const { adapter } = await weighIn(
           SLOT_2,
           realSteps(COHERENT_501.p1),
-          profileOf(impliedCm + 0.5),
+          profileOf(impliedCm + 0.4),
+        );
+        const { lines } = await joinLines(adapter, COHERENT_501.p2, COHERENT_501.p3);
+        expect(dryRun(lines)).toBe(ACCEPTED_DRY);
+      });
+
+      it('rejects a profile height a whole centimetre off the one the BMI fits (hypothesis)', async () => {
+        const { adapter } = await weighIn(
+          SLOT_2,
+          realSteps(COHERENT_501.p1),
+          profileOf(impliedCm + 1),
         );
         const { lines } = await joinLines(adapter, COHERENT_501.p2, COHERENT_501.p3);
         expect(dryRun(lines)).toContain(
