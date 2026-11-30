@@ -16,16 +16,18 @@ import {
   SCALE_EPOCH_OFFSET,
 } from '../constants.js';
 import { hex, storedSlotLabel, type QnDialectHandler } from '../dialect.js';
-import { compositionRejection, r2 } from '../../body-comp-helpers.js';
+import { r2 } from '../../body-comp-helpers.js';
 import {
   decodeExtendedResult,
   extendedResultChecks,
+  type ExtendedResultChecks,
   hasValidSumChecksum,
+  joinedBmrToleranceKcal,
   joinExtendedResultParts,
   type ExtendedResult,
 } from '../frames.js';
 import type { QnScaleAdapter } from '../index.js';
-import { scaleCompositionRejection, type ScaleCompositionPin } from '../own-composition.js';
+import type { ScaleCompositionContext, ScaleCompositionPin } from '../own-composition.js';
 import type { QnSession } from '../session.js';
 import { dialect as va19 } from './va19.js';
 
@@ -43,9 +45,12 @@ import { dialect as va19 } from './va19.js';
  *
  * A 0xB1 in several parts (CS10G #501) is put together when a configured
  * user's profile frame went out: the first part's weight is held for the other
- * parts (hold, EXTENDED_RESULT_PARTS_HOLD_MS), the record is joined and decoded
- * and its results are logged with a dry-run of the D096 verdict, but not
- * exported yet (D103). Every failure gives the first part's weight at once.
+ * parts (hold, EXTENDED_RESULT_PARTS_HOLD_MS), the record is joined and decoded,
+ * and its results are logged and pinned to a copy of the first part's reading
+ * for the same D096 judgement as a one-part record, with the context of the
+ * session as it was at the first part, and one check more against a record
+ * mixed from two weigh-ins (D103). Every failure gives the first part's weight
+ * at once, without the pin.
  *
  * The Arboleaf CS10K also sends a 20-byte 0x12, but without the dynamic-package
  * bit, and weighs in with the 19-byte dialect's frames: frame() offers each one
@@ -167,7 +172,8 @@ function noteResultPart(s: QnSession, data: Buffer): void {
  * Accepts the consolidated 0xB4 (weight at [11]) or the first part of the
  * 0xB1, however many parts it came in (weight at [5]). Returns a reading with
  * impedance 0 (the channels are segment impedances, see RESULT_OPCODE_*), with
- * the scale's own results pinned when a one-part 0xB1 carries them, or null
+ * the scale's own results pinned when a one-part 0xB1 carries them (a split
+ * one is pinned when its last part arrives, completeAssembly), or null
  * when the frame is not a recognised result frame, fails its
  * trailing sum checksum, carries an out-of-range weight, or a reading was
  * already emitted this session.
@@ -259,7 +265,9 @@ function resultFrame(q: QnScaleAdapter, data: Buffer): ScaleReading | null {
   if (data[0] === RESULT_OPCODE_B1) logExtendedResult(data, decoded);
   // Only for a session that sent a configured user's profile: nothing else
   // could ever use it (#331).
-  if (decoded !== null && s.visitSent !== null) pinOwnComposition(s, reading, decoded);
+  if (decoded !== null && s.visitSent !== null) {
+    pinOwnComposition(compositionContext(s), reading, decoded);
+  }
   return reading;
 }
 
@@ -294,7 +302,12 @@ function beginAssembly(q: QnScaleAdapter, reading: ScaleReading, data: Buffer): 
     s.storedRetryTimer = null;
   }
   q.provisionalReadings.add(reading);
-  s.resultAssembly = { reading, parts: [Buffer.from(data)], atMs: [Date.now()] };
+  s.resultAssembly = {
+    reading,
+    context: compositionContext(s),
+    parts: [Buffer.from(data)],
+    atMs: [Date.now()],
+  };
   bleLog.debug(
     `QN: 0xb1 part 1 of ${data[2]} (${data.length} bytes); waiting up to ` +
       `${EXTENDED_RESULT_PARTS_HOLD_MS / 1000} s for parts 2 to ${data[2]} (#501)`,
@@ -349,33 +362,41 @@ function nextResultPart(q: QnScaleAdapter, data: Buffer): ScaleReading | null {
 }
 
 /**
- * The last part came: the weight goes out as the first part gave it, and the
- * record put together from the parts is read and logged only (D103). The
- * diagnostics are in a try/catch: parseNotification must not throw, and the
- * weight is not to be lost to a line that could not be built.
+ * The last part came: the weight goes out as the first part gave it, in a copy
+ * of that reading, and the record put together from the parts is read, logged
+ * and pinned to the copy (D103). The provisional reading the shared session
+ * holds is never touched, so a timeout, a link drop or a failed join gives the
+ * weight alone. All of it is in a try/catch: parseNotification must not throw,
+ * and the weight is not to be lost to a line that could not be built.
  */
 function completeAssembly(q: QnScaleAdapter): ScaleReading | null {
   const s = q.s;
   const a = s.resultAssembly!;
   s.resultAssembly = null;
+  const reading: ScaleReading = { ...a.reading };
   try {
-    logJoinedRecord(q, a.parts, a.atMs, a.reading);
+    const joined = readJoinedRecord(a);
+    if (joined !== null) pinJoinedRecord(a.context, reading, joined.decoded, joined.checks);
   } catch (e) {
     bleLog.debug(`QN: could not read the 0xb1 put together from its parts: ${String(e)} (#501)`);
   }
-  return { ...a.reading };
+  return reading;
 }
 
-function logJoinedRecord(
-  q: QnScaleAdapter,
-  parts: readonly Buffer[],
-  atMs: readonly number[],
-  reading: ScaleReading,
-): void {
+/**
+ * Join the parts of a split 0xB1 and log what they say, or null with the reason
+ * logged. The pin comes after every line, so a line that throws gives no pin.
+ */
+function readJoinedRecord(a: {
+  context: ScaleCompositionContext;
+  parts: readonly Buffer[];
+  atMs: readonly number[];
+}): { decoded: ExtendedResult; checks: ExtendedResultChecks } | null {
+  const { parts, atMs } = a;
   const joined = joinExtendedResultParts(parts);
   if (joined === null) {
     bleLog.debug('QN: the 0xb1 parts do not add up to one record, not read (#501)');
-    return;
+    return null;
   }
   // Joined parts always make a frame decodeExtendedResult reads: [2] and [3]
   // 1, its own length and a fresh checksum.
@@ -386,10 +407,9 @@ function logJoinedRecord(
       `${hex(joined.subarray(4, joined.length - 1))} (#501)`,
   );
   logExtendedResult(joined, decoded);
-  const s = q.s;
   const checks = extendedResultChecks(decoded);
   // An assembly is only opened with a profile frame sent.
-  const { frame } = s.visitSent!;
+  const { frame } = a.context.visit!;
   const visitMm = (frame[8] << 8) | frame[9];
   bleLog.debug(
     `QN: extended result checks: lean + fat ${checks.leanPlusFat}, muscle - (lean - bone) ` +
@@ -397,62 +417,35 @@ function logJoinedRecord(
       `Katch-McArdle ${checks.bmrVsKatchMcArdle} kcal, height implied by bmiFine ` +
       `${checks.impliedHeightCm ?? 'unknown'} cm, profile frame ${visitMm} mm (#501)`,
   );
-  if (!hasMeasurement(decoded)) {
-    bleLog.info('QN: the scale sent no body composition for this weigh-in (#331)');
-    return;
-  }
-  logDryRunVerdict(q, decoded, reading, s);
-  bleLog.info(
-    `QN: the 0xb1 came in ${parts.length} parts; the scale's own body composition in it is read ` +
-      'but not exported yet (#501)',
-  );
+  return { decoded, checks };
 }
 
 /**
- * What the D096 gate would say about this record, for the debug log only: the
- * verdict as it stands, and with the algorithm check left out, which tells a
- * reporter whether `ble.qn_algorithm` is all that is missing (D103).
+ * Pin a joined record to the reading, unless its parts do not look like one
+ * weigh-in. The parts of one burst are 0 to 100 ms apart, but a first part
+ * from one weigh-in and the others from another (a scale that replays) would
+ * give a record whose BMR is not that of its own lean mass; the one-part
+ * dialects cannot mix, so only this path checks (D103, #501). The allowance
+ * scales with the weight (joinedBmrToleranceKcal). bmiFine is no detector: it
+ * differs from the BMI by 0.01 on the 2026-11-09 pairs and by 0.94 on the
+ * 2026-11-15 triples, so it cannot tell a mix.
  */
-function logDryRunVerdict(
-  q: QnScaleAdapter,
-  decoded: ExtendedResult,
+function pinJoinedRecord(
+  context: ScaleCompositionContext,
   reading: ScaleReading,
-  s: QnSession,
+  decoded: ExtendedResult,
+  checks: ExtendedResultChecks,
 ): void {
-  const profile = q.connectionProfile;
-  if (profile === null) return;
-  const pin: ScaleCompositionPin = {
-    result: decoded.result,
-    composition: decoded.composition,
-    visit: s.visitSent,
-    reply: s.visitReply,
-    valueType: s.readyValueType,
-    measuredAfterVisit: s.measuredAfterVisit,
-    liveWeightAfterVisit: s.liveWeightAfterVisit,
-    a4PreludeSent: s.a4PreludeSent,
-    requiresAlgorithmOption: true,
-    exportsSkeletalMuscle: true,
-  };
-  const asSent = scaleCompositionRejection(pin, profile);
-  const withOption =
-    pin.visit === null
-      ? asSent
-      : scaleCompositionRejection(
-          { ...pin, visit: { ...pin.visit, algorithmFromOption: true } },
-          profile,
-        );
-  const w = reading.weight;
-  const implausible = compositionRejection({
-    fat: decoded.result.fatPercent,
-    water: decoded.composition.water,
-    muscle: decoded.composition.muscle,
-    bone: (decoded.composition.bone * w) / 100,
-  });
-  bleLog.debug(
-    `QN: dry run of the scale's own composition (not exported): gate says ` +
-      `${asSent ?? 'accepted'}; without the ble.qn_algorithm check: ${withOption ?? 'accepted'}; ` +
-      `plausibility: ${implausible ?? 'ok'} (#501)`,
-  );
+  const allowed = joinedBmrToleranceKcal(decoded.result.weight);
+  if (hasMeasurement(decoded) && Math.abs(checks.bmrVsKatchMcArdle) > allowed) {
+    bleLog.info(
+      `QN: the scale's own body composition is not used for this weigh-in: the parts of its ` +
+        `0xb1 do not belong to one weigh-in (the BMR is ${checks.bmrVsKatchMcArdle} kcal off ` +
+        `its own lean mass, ${Math.round(allowed * 100) / 100} allowed) (#501)`,
+    );
+    return;
+  }
+  pinOwnComposition(context, reading, decoded);
 }
 
 /** The scale measured something: a body fat and at least one channel (#331). */
@@ -462,21 +455,41 @@ function hasMeasurement(decoded: ExtendedResult): boolean {
 }
 
 /**
- * Put the scale's own results of a one-part 0xB1 on its reading (#331, D096),
- * with what this session sent and heard back, snapshot now (#394).
- * computeMetrics decides whether they are this user's (own-composition.ts):
- * on this dialect also only with `ble.qn_algorithm` in the profile frame, and
- * the 0xB1's skeletal muscle percentage goes with the set. The 19-byte pin has no
- * 0x22 answer time here: this result is not that answer.
+ * What the session sent the scale and heard back right now, snapshot (#394).
+ * A split 0xB1 takes it when its first part comes (beginAssembly).
  */
-function pinOwnComposition(s: QnSession, reading: ScaleReading, decoded: ExtendedResult): void {
+function compositionContext(s: QnSession): ScaleCompositionContext {
+  return {
+    visit: s.visitSent,
+    reply: s.visitReply,
+    valueType: s.readyValueType,
+    measuredAfterVisit: s.measuredAfterVisit,
+    liveWeightAfterVisit: s.liveWeightAfterVisit,
+    a4PreludeSent: s.a4PreludeSent,
+  };
+}
+
+/**
+ * Put the scale's own results of a 0xB1 (one part, or put together from
+ * several) on its reading (#331, D096), with the context the session had sent
+ * and heard back. computeMetrics decides whether they are this user's
+ * (own-composition.ts): on this dialect also only with `ble.qn_algorithm` in
+ * the profile frame, and the 0xB1's skeletal muscle percentage goes with the
+ * set. The 19-byte pin has no 0x22 answer time here: this result is not that
+ * answer.
+ */
+function pinOwnComposition(
+  context: ScaleCompositionContext,
+  reading: ScaleReading,
+  decoded: ExtendedResult,
+): void {
   if (!hasMeasurement(decoded)) {
     bleLog.info('QN: the scale sent no body composition for this weigh-in (#331)');
     return;
   }
   bleLog.info('QN: the scale sent its own body composition for this weigh-in (#331)');
   const { composition } = decoded;
-  if (s.readyValueType === 1) {
+  if (context.valueType === 1) {
     const w = reading.weight;
     bleLog.debug(
       'QN: the scale reports muscle and bone as % of body weight: ' +
@@ -488,12 +501,12 @@ function pinOwnComposition(s: QnSession, reading: ScaleReading, decoded: Extende
   reading.scaleComposition = {
     result: decoded.result,
     composition,
-    visit: s.visitSent,
-    reply: s.visitReply,
-    valueType: s.readyValueType,
-    measuredAfterVisit: s.measuredAfterVisit,
-    liveWeightAfterVisit: s.liveWeightAfterVisit,
-    a4PreludeSent: s.a4PreludeSent,
+    visit: context.visit,
+    reply: context.reply,
+    valueType: context.valueType,
+    measuredAfterVisit: context.measuredAfterVisit,
+    liveWeightAfterVisit: context.liveWeightAfterVisit,
+    a4PreludeSent: context.a4PreludeSent,
     requiresAlgorithmOption: true,
     exportsSkeletalMuscle: true,
   } satisfies ScaleCompositionPin;
@@ -512,7 +525,7 @@ function notDecodedLine(data: Buffer): string {
 }
 
 /**
- * The scale's own results in a one-part 0xB1, for the debug log (#331): the
+ * The scale's own results in a 0xB1 as one record, for the debug log (#331): the
  * measured and corrected channels and every value, the ones nothing exports
  * included. Any other 0xB1 gets a line that says why it is not read.
  */

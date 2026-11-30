@@ -96,7 +96,7 @@ describe('the 0xB1 triples of the CS10G log of 2026-11-15 (#501)', () => {
   );
 });
 
-describe('the two CS10G sessions of 2026-11-15 through the session, as the adapter stands (#501, D103)', () => {
+describe('the two CS10G sessions of 2026-11-15 through the session (#501, D103)', () => {
   const fixture = session1115;
   const trace = (name: string): Trace => fixture.traces[name];
   const run = async (name: string) => {
@@ -115,11 +115,7 @@ describe('the two CS10G sessions of 2026-11-15 through the session, as the adapt
       info.mockRestore();
     }
   };
-  const ACCEPTED_DRY =
-    "QN: dry run of the scale's own composition (not exported): gate says accepted; " +
-    'without the ble.qn_algorithm check: accepted; plausibility: ok (#501)';
-  const dryRun = (lines: string[]): string =>
-    lines.find((l) => l.startsWith("QN: dry run of the scale's own composition"))!;
+  const USED = "QN: using the scale's own body composition for this weigh-in (#331)";
 
   afterEach(() => vi.restoreAllMocks());
 
@@ -132,33 +128,43 @@ describe('the two CS10G sessions of 2026-11-15 through the session, as the adapt
     }
   });
 
-  it('puts the 20:46 weigh-in together and exports its weight with the estimate', async () => {
+  it("puts the 20:46 weigh-in together and exports the scale's own composition", async () => {
     const { result, debug, info } = await run('501-cs10g-1115-live-then-b1');
-    const decoded = recordOf(0);
+    const { result: R, composition: C } = recordOf(0);
     expect(result.settled.by).toBe('reading');
-    expect(result.reading).toEqual({ weight: decoded.result.weight, impedance: 0 });
-    expect(result.reading).not.toHaveProperty('scaleComposition');
-    expect(result.payload!.bodyFatPercent).not.toBe(decoded.result.fatPercent);
+    expect(result.reading).toMatchObject({ weight: R.weight, impedance: 0 });
+    expect(result.reading).toHaveProperty('scaleComposition');
     expect(debug.some((l) => l.startsWith('QN: 0xb1 put together from 3 parts (45, 45, 39'))).toBe(
       true,
     );
-    expect(info).toContain(
-      "QN: the 0xb1 came in 3 parts; the scale's own body composition in it is read but not " +
-        'exported yet (#501)',
-    );
-    // The live frame is read and the whole-cm height sent fits the BMI of the record (D119).
-    expect(dryRun(debug)).toBe(ACCEPTED_DRY);
+    expect(info).toContain(USED);
+    expect(info.filter((l) => l.includes('not exported yet'))).toEqual([]);
+    // Every value of the set comes from the bytes of the three parts.
+    expect(result.payload).toMatchObject({
+      bodyFatPercent: R.fatPercent,
+      waterPercent: C.water,
+      visceralFat: C.visceral,
+      bmr: C.bmr,
+      metabolicAge: C.bodyAge,
+      skeletalMusclePercent: C.skeletalMuscle,
+    });
+    expect(result.payload!.muscleMass).toBeCloseTo((C.muscle * R.weight) / 100, 2);
+    expect(result.payload!.boneMass).toBeCloseTo((C.bone * R.weight) / 100, 2);
   });
 
-  it('puts the 21:00 weigh-in together as well, and says it had no live weight', async () => {
-    const { result, debug } = await run('501-cs10g-1115-b1-without-live');
-    const decoded = recordOf(1);
+  it('puts the 21:00 weigh-in together too, but has no live weight to judge it by', async () => {
+    const { result, info } = await run('501-cs10g-1115-b1-without-live');
+    const { result: R } = recordOf(1);
     expect(result.settled.by).toBe('reading');
-    expect(result.reading).toEqual({ weight: decoded.result.weight, impedance: 0 });
-    expect(result.reading).not.toHaveProperty('scaleComposition');
-    expect(dryRun(debug)).toContain(
-      'gate says the scale sent no live weight after it accepted the profile',
+    expect(result.reading).toMatchObject({ weight: R.weight, impedance: 0 });
+    expect(result.reading).toHaveProperty('scaleComposition');
+    expect(info).not.toContain(USED);
+    expect(info).toContain(
+      "QN: the scale's own body composition is not used for this weigh-in: the scale sent no " +
+        'live weight after it accepted the profile; estimating instead (#331)',
     );
+    expect(result.payload!.bodyFatPercent).not.toBe(R.fatPercent);
+    expect(result.payload).not.toHaveProperty('skeletalMusclePercent');
   });
 
   it('sends the same visit in both: user slot 2, key 1000, the algorithm option', async () => {

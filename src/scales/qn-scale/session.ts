@@ -1,5 +1,6 @@
 import type { ScaleReading } from '../../interfaces/scale-adapter.js';
 import type { QnDialectKind } from './dialect.js';
+import type { ScaleCompositionContext } from './own-composition.js';
 
 /**
  * Everything one QN session knows, created whole when the session starts
@@ -258,13 +259,16 @@ export class QnSession {
 
   /**
    * A split 0xB1 whose first part carried the weight, while the session waits
-   * for the other parts (#501, D103): `reading` is the weight of the first
-   * part, `parts` the frames held in order and `atMs` when each came. Open
-   * only with a configured user's profile frame sent (`visitSent`); null
-   * before, and again once the record is joined or the wait is given up.
+   * for the other parts (#501, D103): `reading` is the provisional weight of
+   * the first part (never pinned: the reading that goes out is a copy),
+   * `context` what the session had sent and heard when that part came, `parts`
+   * the frames held in order and `atMs` when each came. Open only with a
+   * configured user's profile frame sent (`visitSent`); null before, and again
+   * once the record is joined or the wait is given up.
    */
   resultAssembly: {
     reading: ScaleReading;
+    context: ScaleCompositionContext;
     parts: Buffer[];
     atMs: number[];
   } | null = null;

@@ -151,15 +151,6 @@ export class QnScaleAdapter
   private ctx: ConnectionContext | null = null;
 
   /**
-   * The profile of the user this connection is for, null before a connection.
-   * The 20-byte dialect judges the scale's own composition with it in the log
-   * only (ext20.ts, D103).
-   */
-  get connectionProfile(): UserProfile | null {
-    return this.ctx?.profile ?? null;
-  }
-
-  /**
    * Bumped on every session boundary (onSessionStart and onSessionEnd). The
    * handshake steps are fire-and-forget coroutines that sleep between writes
    * and write through `this.ctx`, so each one captures this value on entry and

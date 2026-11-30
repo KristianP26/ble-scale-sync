@@ -14,6 +14,7 @@ import {
   extendedResultChecks,
   hasValidSumChecksum,
   joinExtendedResultParts,
+  joinedBmrToleranceKcal,
   timeZoneByte,
 } from '../../src/scales/qn-scale/frames.js';
 import { qnAdvertTraits } from '../../src/scales/qn-scale/matching.js';
@@ -26,7 +27,9 @@ import { session as noInfoSession } from '../fixtures/qn/no-info.js';
 import { session as graceSession } from '../fixtures/qn/es26m-213-grace.js';
 import {
   COHERENT_501,
+  BURSTS_501,
   FIRST_PARTS_501,
+  LIVE_FINAL_1115_501,
   LIVE_FINAL_501,
   MIXED_501,
   PAIRS_501,
@@ -406,6 +409,14 @@ const ACCEPTED_SLOT8 = derive(VISIT_OK_463, { 3: 0x08 });
 const REFUSED_SLOT2 = derive(REFUSED_501, { 3: 0x02 });
 const RECORD_463_SLOT2 = derive(RECORD_463, { 5: 0x02 });
 
+/**
+ * LIVE_FINAL_501 at the weight of MIXED_501's first part (the two weights share
+ * their high byte, so only [6] changes; big-endian here, little-endian in the
+ * 0xB1): the stable live frame such a weigh-in would have had, so the
+ * live-weight check does not tell the mix apart.
+ */
+const LIVE_MIXED_501 = derive(LIVE_FINAL_501.frame, { 6: MIXED_501.p1[5] });
+
 /** Every derived frame: [name, frame, source, the indices changed on purpose]. */
 const DERIVED: [string, Buffer, Buffer, number[]][] = [
   ['INFO_1239_PROTO_30', INFO_1239_PROTO_30, INFO_1239, [2]],
@@ -438,6 +449,7 @@ const DERIVED: [string, Buffer, Buffer, number[]][] = [
   ['LIVE_CS10E_STATUS2', LIVE_CS10E_STATUS2, LIVE_CS10E_331, [3]],
   ['LIVE_CS10E_SLOT2', LIVE_CS10E_SLOT2, LIVE_CS10E_331, [2]],
   ['LIVE_CS10E_LIGHT', LIVE_CS10E_LIGHT, LIVE_CS10E_331, [5, 6]],
+  ['LIVE_MIXED_501', LIVE_MIXED_501, LIVE_FINAL_501.frame, [6]],
 ];
 
 /** Build a fake AABB broadcast buffer with the given weight and stability. */
@@ -5813,10 +5825,10 @@ describe("20-byte dialect: the scale's own body composition (#331)", () => {
   ];
 
   /** computeMetrics with the info lines it logged. */
-  function metrics(adapter: QnScaleAdapter, reading: ScaleReading) {
+  function metrics(adapter: QnScaleAdapter, reading: ScaleReading, profile: UserProfile = P) {
     const info = vi.spyOn(bleLog, 'info').mockImplementation(() => {});
     try {
-      const payload = adapter.computeMetrics(reading, P);
+      const payload = adapter.computeMetrics(reading, profile);
       return { payload, lines: info.mock.calls.map((c) => String(c[0])) };
     } finally {
       info.mockRestore();
@@ -6014,14 +6026,18 @@ describe("20-byte dialect: the scale's own body composition (#331)", () => {
       expect(adapter.parseNotification(P2)).toBeNull();
       expect(adapter.completionHoldMs).toBe(5000);
       const last = adapter.parseNotification(P3);
-      expect(last).toEqual(WEIGHT);
+      expect(last).toMatchObject(WEIGHT);
       expect(adapter.isFinal(last!)).toBe(true);
       expect(adapter.completionHoldMs).toBeUndefined();
       expect(adapter.s.resultAssembly).toBeNull();
     });
 
-    it('logs what the parts say but exports the weight and the estimate (log-only)', async () => {
-      const { adapter, reading } = await afterFirstPart();
+    // D103: the joined record goes the way of a one-part one. The reading that
+    // goes out is a copy; the one the HoldTimer holds is never pinned.
+    it("exports the scale's own composition from the parts, as from one part", async () => {
+      const single = await weighIn(ALGO, ACCEPTED_THEN(B1_CS10E_331));
+      const expected = metrics(single.adapter, single.reading!).payload;
+      const { adapter, reading: first } = await afterFirstPart();
       const info = vi.spyOn(bleLog, 'info').mockImplementation(() => {});
       let last: ScaleReading | null = null;
       const lines = await debugLines(() => {
@@ -6030,9 +6046,15 @@ describe("20-byte dialect: the scale's own body composition (#331)", () => {
       });
       const infos = info.mock.calls.map((c) => String(c[0]));
       info.mockRestore();
-      expect(reading).toEqual(WEIGHT);
-      expect(last).toEqual(WEIGHT);
-      expect(last).not.toHaveProperty('scaleComposition');
+      expect(first).toEqual(WEIGHT);
+      expect(last).toMatchObject(WEIGHT);
+      expect(last).not.toBe(first);
+      expect(first).not.toHaveProperty('scaleComposition');
+      expect(last).toHaveProperty('scaleComposition');
+      expect(infos).toContain(
+        'QN: the scale sent its own body composition for this weigh-in (#331)',
+      );
+      expect(infos.filter((l) => l.includes('not exported yet'))).toEqual([]);
       expect(lines.filter((l) => l.startsWith('QN: 0xb1 part'))).toEqual([
         expect.stringMatching(
           /^QN: 0xb1 part 2 of 3 \(45 bytes\), -?\d+ ms after part 1 \(#501\)$/,
@@ -6050,26 +6072,137 @@ describe("20-byte dialect: the scale's own body composition (#331)", () => {
       expect(
         lines.some((l) => /^QN: extended result checks: lean \+ fat 100, muscle/.test(l)),
       ).toBe(true);
-      expect(lines.some((l) => l.startsWith('QN: dry run of the scale'))).toBe(true);
-      expect(infos).toContain(
-        "QN: the 0xb1 came in 3 parts; the scale's own body composition in it is read but not " +
-          'exported yet (#501)',
-      );
-      // Nothing is pinned, so computeMetrics neither uses nor rejects the set.
+      expect(lines.filter((l) => l.startsWith('QN: dry run'))).toEqual([]);
       const m = metrics(adapter, last!);
-      expect(m.lines.filter((l) => l === USED || l.startsWith(NOT_USED))).toEqual([]);
-      expect(m.payload.bodyFatPercent).not.toBe(R.fatPercent);
+      expect(m.lines).toContain(USED);
+      // The parts are the one-part record cut up: the payload is the same, to the digit.
+      expect(m.payload).toEqual(expected);
+      expect(m.payload.bodyFatPercent).toBe(R.fatPercent);
+      expect(m.payload.skeletalMusclePercent).toBe(C.skeletalMuscle);
+      // The held reading stays the weight alone for the estimate.
+      expect(metrics(adapter, first!).lines.filter((l) => l === USED)).toEqual([]);
     });
 
-    it('says in the dry run that ble.qn_algorithm is the only thing missing', async () => {
+    it('does not use them from the parts without ble.qn_algorithm, and says why', async () => {
       const { adapter } = await afterFirstPart({ qnUserKey: 1000 });
-      const lines = await debugLines(() => {
-        adapter.parseNotification(P2);
-        adapter.parseNotification(P3);
-      });
-      const dry = lines.find((l) => l.startsWith('QN: dry run'))!;
-      expect(dry).toContain('gate says the profile frame went out without ble.qn_algorithm');
-      expect(dry).toContain('without the ble.qn_algorithm check: accepted');
+      adapter.parseNotification(P2);
+      const last = adapter.parseNotification(P3);
+      expect(last).toHaveProperty('scaleComposition');
+      const m = metrics(adapter, last!);
+      expect(m.lines).not.toContain(USED);
+      expect(rejected(m.lines)).toEqual([
+        'the profile frame went out without ble.qn_algorithm, which the 20-byte dialect needs; ' +
+          'estimating instead (#331)',
+      ]);
+      expect(m.payload).not.toHaveProperty('skeletalMusclePercent');
+    });
+
+    // The context is the one at the first part: what the scale streams while it
+    // measures, between the first part and the last, changes no verdict.
+    it('judges the record by what the session knew at the first part, not at the last', async () => {
+      const early = await weighIn(ALGO, [
+        ...HANDSHAKE,
+        { frame: VISIT_OK_CS10E_1104, advance: 100 },
+        { frame: P1 },
+      ]);
+      early.adapter.parseNotification(LIVE_CS10E_331);
+      early.adapter.parseNotification(P2);
+      const earlyLast = early.adapter.parseNotification(P3);
+      expect(early.adapter.s.measuredAfterVisit).toBe(true);
+      expect(rejected(metrics(early.adapter, earlyLast!).lines)).toEqual([
+        'the scale sent no live weight after it accepted the profile; estimating instead (#331)',
+      ]);
+
+      const late = await afterFirstPart();
+      late.adapter.parseNotification(LIVE_CS10E_OTHER_WEIGHT);
+      late.adapter.parseNotification(P2);
+      const lateLast = late.adapter.parseNotification(P3);
+      expect(late.adapter.s.liveWeightAfterVisit).not.toBe(R.weight);
+      expect(metrics(late.adapter, lateLast!).lines).toContain(USED);
+    });
+
+    // A record whose first part is from one weigh-in and the others from another
+    // (the scale replays after a reconnect) is not used, though the weight, the
+    // slot, the live frame and the BMI all pass.
+    // The BMR is off in either direction: a first part from a lighter weigh-in
+    // than the others gives a positive difference, a heavier one a negative.
+    it.each([
+      ['lighter', MIXED_501.p1, MIXED_501.p2, MIXED_501.p3, LIVE_MIXED_501, 1],
+      [
+        'heavier',
+        BURSTS_501[0].p1,
+        COHERENT_501.p2,
+        COHERENT_501.p3,
+        LIVE_FINAL_1115_501.frame,
+        -1,
+      ],
+    ] as const)(
+      'does not use a record whose first part is of a %s weigh-in than the others, and says the BMR is off',
+      async (_what, p1, p2, p3, live, sign) => {
+        const steps: Step[] = [
+          ...HANDSHAKE,
+          { frame: VISIT_ACK_501.frame, advance: 100 },
+          { frame: live, advance: 1000 },
+          { frame: p1 },
+        ];
+        const impliedCm = Math.round(
+          extendedResultChecks(
+            decodeExtendedResult(
+              joinExtendedResultParts([COHERENT_501.p1, COHERENT_501.p2, COHERENT_501.p3])!,
+            )!,
+          ).impliedHeightCm!,
+        );
+        expect(live.readUInt16BE(5)).toBe(p1.readUInt16LE(5));
+        const { adapter } = await weighIn(
+          { ...ALGO, qnUserSlot: 2 },
+          steps,
+          defaultProfile({ age: 30, height: impliedCm, lastKnownWeight: 90 }),
+        );
+        const info = vi.spyOn(bleLog, 'info').mockImplementation(() => {});
+        adapter.parseNotification(p2);
+        const last = adapter.parseNotification(p3);
+        const infos = info.mock.calls.map((c) => String(c[0]));
+        info.mockRestore();
+        expect(last).toMatchObject({ impedance: 0 });
+        expect(adapter.isFinal(last!)).toBe(true);
+        expect(last).not.toHaveProperty('scaleComposition');
+        const lines = infos.filter((l) => l.includes('do not belong to one weigh-in'));
+        expect(lines).toEqual([
+          expect.stringMatching(
+            /^QN: the scale's own body composition is not used for this weigh-in: the parts of its 0xb1 do not belong to one weigh-in \(the BMR is -?[\d.]+ kcal off its own lean mass, [\d.]+ allowed\) \(#501\)$/,
+          ),
+        ]);
+        const off = Number(/the BMR is (-?[\d.]+) kcal/.exec(lines[0])![1]);
+        expect(Math.sign(off)).toBe(sign);
+        expect(infos).not.toContain(
+          'QN: the scale sent its own body composition for this weigh-in (#331)',
+        );
+      },
+    );
+
+    it('gives the weight alone when reading the joined record throws', async () => {
+      for (const [spy, prefix] of [
+        ['debug', 'QN: 0xb1 put together'],
+        ['info', 'QN: the scale sent its own body composition'],
+      ] as const) {
+        const { adapter } = await afterFirstPart();
+        expect(adapter.parseNotification(P2)).toBeNull();
+        const quiet = vi
+          .spyOn(bleLog, spy === 'debug' ? 'info' : 'debug')
+          .mockImplementation(() => {});
+        const throwing = vi.spyOn(bleLog, spy).mockImplementation((m: string) => {
+          if (m.startsWith(prefix)) throw new Error('log failed');
+        });
+        try {
+          const last = adapter.parseNotification(P3);
+          expect(last).toMatchObject(WEIGHT);
+          expect(last).not.toHaveProperty('scaleComposition');
+          expect(adapter.isFinal(last!)).toBe(true);
+        } finally {
+          throwing.mockRestore();
+          quiet.mockRestore();
+        }
+      }
     });
 
     it('puts a 39/39/36 split together as well', async () => {
@@ -6114,6 +6247,7 @@ describe("20-byte dialect: the scale's own body composition (#331)", () => {
       const { adapter } = await afterFirstPart();
       const out = feed(adapter);
       expect(out).toEqual(WEIGHT);
+      expect(out).not.toHaveProperty('scaleComposition');
       expect(adapter.isFinal(out!)).toBe(true);
       expect(adapter.completionHoldMs).toBeUndefined();
       // The session has its reading: later parts come to nothing.
@@ -6129,6 +6263,7 @@ describe("20-byte dialect: the scale's own body composition (#331)", () => {
         out = adapter.parseNotification(tooMuch);
       });
       expect(out).toEqual(WEIGHT);
+      expect(out).not.toHaveProperty('scaleComposition');
       expect(adapter.isFinal(out!)).toBe(true);
       expect(lines).toContain(
         'QN: 0xb1 parts add up to more than 114 bytes; the weight of part 1 goes out as it is (#501)',
@@ -6144,6 +6279,7 @@ describe("20-byte dialect: the scale's own body composition (#331)", () => {
       try {
         const last = adapter.parseNotification(P3);
         expect(last).toEqual(WEIGHT);
+        expect(last).not.toHaveProperty('scaleComposition');
         expect(adapter.isFinal(last!)).toBe(true);
         expect(
           debug.mock.calls.some((c) =>
@@ -6173,15 +6309,20 @@ describe("20-byte dialect: the scale's own body composition (#331)", () => {
       const { adapter, reading } = await afterFirstPart(ALGO, z1);
       expect(reading).toEqual(WEIGHT);
       const info = vi.spyOn(bleLog, 'info').mockImplementation(() => {});
-      const lines = await debugLines(() => {
+      let last: ScaleReading | null = null;
+      await debugLines(() => {
         adapter.parseNotification(z2);
-        expect(adapter.isFinal(adapter.parseNotification(z3)!)).toBe(true);
+        last = adapter.parseNotification(z3);
       });
       const infos = info.mock.calls.map((c) => String(c[0]));
       info.mockRestore();
-      expect(infos).toContain('QN: the scale sent no body composition for this weigh-in (#331)');
-      expect(infos.filter((l) => l.includes('read but not exported yet'))).toEqual([]);
-      expect(lines.filter((l) => l.startsWith('QN: dry run'))).toEqual([]);
+      expect(adapter.isFinal(last!)).toBe(true);
+      expect(last).toEqual(WEIGHT);
+      // One line, from the one place that pins.
+      expect(infos.filter((l) => l.includes('no body composition'))).toEqual([
+        'QN: the scale sent no body composition for this weigh-in (#331)',
+      ]);
+      expect(infos.filter((l) => l.includes('do not belong to one weigh-in'))).toEqual([]);
     });
 
     it('keeps its own copy of every part, whatever the transport does with its buffer', async () => {
@@ -6233,6 +6374,7 @@ describe("20-byte dialect: the scale's own body composition (#331)", () => {
         last = adapter.parseNotification(short[2]);
       });
       expect(last).toEqual(WEIGHT);
+      expect(last).not.toHaveProperty('scaleComposition');
       expect(adapter.isFinal(last!)).toBe(true);
       expect(lines).toContain('QN: the 0xb1 parts do not add up to one record, not read (#501)');
     });
@@ -6349,8 +6491,10 @@ describe("20-byte dialect: the scale's own body composition (#331)", () => {
     });
 
     // #501: the CS10G's own parts through the session. The first part is
-    // captured; the parts 2 and 3 are of another weigh-in (derived composite),
-    // so what this proves is the hold, the join and the log lines on real bytes.
+    // captured; the parts 2 and 3 are of another weigh-in at the same weight
+    // (derived composite), so what this proves is the hold, the join, the pin
+    // and the log lines on real bytes. The whole triples of 2026-11-15 are in
+    // qn-scale-501-1115.test.ts.
     describe("the reporter's CS10G parts through the session (#501)", () => {
       /**
        * The reporter's session as user slot 2: the CS10E handshake, the CS10G's
@@ -6375,11 +6519,6 @@ describe("20-byte dialect: the scale's own body composition (#331)", () => {
       );
       const profileOf = (heightCm: number): UserProfile =>
         defaultProfile({ age: 30, height: heightCm, lastKnownWeight: 90 });
-      const dryRun = (lines: string[]): string =>
-        lines.find((l) => l.startsWith("QN: dry run of the scale's own composition"))!;
-      const ACCEPTED_DRY =
-        "QN: dry run of the scale's own composition (not exported): gate says accepted; " +
-        'without the ble.qn_algorithm check: accepted; plausibility: ok (#501)';
 
       /** The lines the adapter logs while the parts 2 and 3 come, and the last reading. */
       async function joinLines(adapter: QnScaleAdapter, p2: Buffer, p3: Buffer) {
@@ -6421,7 +6560,7 @@ describe("20-byte dialect: the scale's own body composition (#331)", () => {
       );
 
       it.each(PAIRS_501.map((p) => [p.at2, p] as const))(
-        'joins and logs the real parts 2 and 3 of %s after a real first part',
+        'joins, logs and exports the real parts 2 and 3 of %s after a real first part',
         async (_at, pair) => {
           const { adapter, reading } = await weighIn(
             SLOT_2,
@@ -6430,10 +6569,12 @@ describe("20-byte dialect: the scale's own body composition (#331)", () => {
           );
           const { lines, infos, second, last } = await joinLines(adapter, pair.p2, pair.p3);
           expect(second).toBeNull();
-          expect(last).toEqual(reading);
+          expect(last).toMatchObject(reading!);
+          expect(last).not.toBe(reading);
           expect(adapter.isFinal(last!)).toBe(true);
           expect(adapter.completionHoldMs).toBeUndefined();
-          expect(last).not.toHaveProperty('scaleComposition');
+          expect(reading).not.toHaveProperty('scaleComposition');
+          expect(last).toHaveProperty('scaleComposition');
           expect(lines.filter((l) => l.startsWith('QN: 0xb1 part'))).toHaveLength(2);
           expect(
             lines.some((l) => l.includes('put together from 3 parts (45, 45, 39 bytes,')),
@@ -6444,45 +6585,46 @@ describe("20-byte dialect: the scale's own body composition (#331)", () => {
           // The line is rounded to 0.01 as well: one step is the most BMI and bmiFine differ by.
           expect(Math.abs(bmi)).toBeLessThanOrEqual(0.01 + 1e-9);
           expect(Math.abs(bmr)).toBeLessThanOrEqual(2);
-          // The live frame was consumed and the height sent is the whole-cm one the
-          // scale's BMI fits, so the D096 gate would take this set.
-          expect(dryRun(lines)).toBe(ACCEPTED_DRY);
           expect(infos).toContain(
-            "QN: the 0xb1 came in 3 parts; the scale's own body composition in it is read but " +
-              'not exported yet (#501)',
+            'QN: the scale sent its own body composition for this weigh-in (#331)',
           );
-          // Nothing is pinned: computeMetrics neither uses nor rejects the scale's set.
-          const m = metrics(adapter, last!);
-          expect(m.lines.filter((l) => l === USED || l.startsWith(NOT_USED))).toEqual([]);
+          // The live frame was consumed and the height sent is the whole-cm one the
+          // scale's BMI fits, so the D096 gate takes this set.
+          const decoded = decodeExtendedResult(
+            joinExtendedResultParts([COHERENT_501.p1, pair.p2, pair.p3])!,
+          )!;
+          const m = metrics(adapter, last!, profileOf(impliedCm));
+          expect(m.lines).toContain(USED);
+          expect(m.payload.bodyFatPercent).toBe(decoded.result.fatPercent);
+          expect(m.payload.waterPercent).toBe(decoded.composition.water);
+          expect(m.payload.skeletalMusclePercent).toBe(decoded.composition.skeletalMuscle);
         },
       );
 
-      it('logs a mix of two weigh-ins with the BMR check off, and still exports the weight', async () => {
+      it('does not use a mix of two weigh-ins at another weight, and still exports the weight', async () => {
         const { adapter, reading } = await weighIn(SLOT_2, realSteps(MIXED_501.p1));
         expect(reading).toEqual({ weight: weightOf(MIXED_501.p1), impedance: 0 });
         expect(weightOf(MIXED_501.p1)).not.toBe(weightOf(COHERENT_501.p1));
-        const { lines, last } = await joinLines(adapter, MIXED_501.p2, MIXED_501.p3);
+        const { lines, infos, last } = await joinLines(adapter, MIXED_501.p2, MIXED_501.p3);
         expect(last).toEqual(reading);
+        expect(last).not.toHaveProperty('scaleComposition');
         expect(adapter.isFinal(last!)).toBe(true);
         const [leanFat, , , bmr] = checkNumbers(lines);
         expect(leanFat).toBe(100);
         expect(Math.abs(bmr)).toBeGreaterThan(2);
-        // The first part is of another weigh-in than the live frame the session saw.
-        expect(dryRun(lines)).toContain(
-          "the result's weight is not the one the scale streamed after it accepted the profile",
-        );
+        expect(infos.filter((l) => l.includes('do not belong to one weigh-in'))).toHaveLength(1);
       });
 
-      it('shows the live frame is read: without it the dry run names the missing weight', async () => {
+      it('shows the live frame is read: without it the set is pinned and then rejected', async () => {
         const { adapter } = await weighIn(
           SLOT_2,
           realSteps(COHERENT_501.p1, false),
           profileOf(impliedCm),
         );
-        const { lines } = await joinLines(adapter, COHERENT_501.p2, COHERENT_501.p3);
-        expect(dryRun(lines)).toContain(
-          'gate says the scale sent no live weight after it accepted the profile',
-        );
+        const { last } = await joinLines(adapter, COHERENT_501.p2, COHERENT_501.p3);
+        expect(rejected(metrics(adapter, last!, profileOf(impliedCm)).lines)).toEqual([
+          'the scale sent no live weight after it accepted the profile; estimating instead (#331)',
+        ]);
       });
 
       // The visit carries whole centimetres (D119): a fraction of a centimetre
@@ -6493,8 +6635,8 @@ describe("20-byte dialect: the scale's own body composition (#331)", () => {
           realSteps(COHERENT_501.p1),
           profileOf(impliedCm + 0.4),
         );
-        const { lines } = await joinLines(adapter, COHERENT_501.p2, COHERENT_501.p3);
-        expect(dryRun(lines)).toBe(ACCEPTED_DRY);
+        const { last } = await joinLines(adapter, COHERENT_501.p2, COHERENT_501.p3);
+        expect(metrics(adapter, last!, profileOf(impliedCm + 0.4)).lines).toContain(USED);
       });
 
       it('rejects a profile height a whole centimetre off the one the BMI fits (hypothesis)', async () => {
@@ -6503,10 +6645,10 @@ describe("20-byte dialect: the scale's own body composition (#331)", () => {
           realSteps(COHERENT_501.p1),
           profileOf(impliedCm + 1),
         );
-        const { lines } = await joinLines(adapter, COHERENT_501.p2, COHERENT_501.p3);
-        expect(dryRun(lines)).toContain(
-          "gate says the scale's BMI does not fit the height sent to it",
-        );
+        const { last } = await joinLines(adapter, COHERENT_501.p2, COHERENT_501.p3);
+        expect(rejected(metrics(adapter, last!, profileOf(impliedCm + 1)).lines)).toEqual([
+          "the scale's BMI does not fit the height sent to it; estimating instead (#331)",
+        ]);
       });
     });
   });
@@ -6523,6 +6665,24 @@ describe("20-byte dialect: the scale's own body composition (#331)", () => {
         expect(joined!.equals(source)).toBe(true);
         expect(decodeExtendedResult(joined!)).toEqual(decodeExtendedResult(source));
       }
+    });
+
+    // The allowance follows the rounding of the inputs: the BMR to a whole kcal
+    // (0.5), the lean mass to 0.1 % (21.6 kcal per kg of lean mass, +-0.05 % of
+    // the weight) and the weight to 0.01 kg (+-0.005 kg of lean mass).
+    it.each([30, 50, 78.5, 120, 200, 300])(
+      'allows a BMR difference that covers the rounding of the inputs at %s kg',
+      (weight) => {
+        for (const lean of [0.4, 0.6, 0.8, 0.95]) {
+          const rounding = 0.5 + 21.6 * weight * 0.0005 + 21.6 * lean * 0.005;
+          expect(joinedBmrToleranceKcal(weight)).toBeGreaterThan(rounding);
+        }
+      },
+    );
+
+    it('allows more at a heavier weight, and about 1.9 kcal at the weight of the 2026-11-15 triples', () => {
+      expect(joinedBmrToleranceKcal(120)).toBeGreaterThan(joinedBmrToleranceKcal(60));
+      expect(joinedBmrToleranceKcal(78.5)).toBeCloseTo(1.86, 2);
     });
 
     it('reads nothing from parts that do not belong together', () => {

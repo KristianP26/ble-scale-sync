@@ -27,7 +27,7 @@ Webhook, InfluxDB, Ntfy, Telegram, Wger, HealthLog, Dreeve, Intervals.icu, Runal
 | <DocIcon id="healthlog" /> [HealthLog](#healthlog) | Weight and body composition to a HealthLog instance |
 | <DocIcon id="dreeve" /> [Dreeve](#dreeve) | Weight to a self-hosted Dreeve instance |
 
-MQTT, Webhook, File JSONL and InfluxDB also receive the skeletal muscle percentage and the segment impedances, for weigh-ins that carry them. The [Renpho R-MSC04](/guide/scales/renpho#r-msc04-morphoscan-nova) sends both, and the [Arboleaf CS10E on the 20-byte QN dialect](/guide/scales/qn#scale-body-composition-on-the-extended-dialect) sends the skeletal muscle percentage. Ntfy and Telegram show only the skeletal muscle percentage; CSV and the other targets get the same fields for every scale.
+MQTT, Webhook, File JSONL and InfluxDB also receive the skeletal muscle percentage and the segment impedances, for weigh-ins that carry them. The [Renpho R-MSC04](/guide/scales/renpho#r-msc04-morphoscan-nova) sends both, and the [Arboleaf CS10E and CS10G on the 20-byte QN dialect](/guide/scales/qn#scale-body-composition-on-the-extended-dialect) send the skeletal muscle percentage. Ntfy and Telegram show only the skeletal muscle percentage; CSV and the other targets get the same fields for every scale.
 
 ## Garmin Connect {#garmin}
 

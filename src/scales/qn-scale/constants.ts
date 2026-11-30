@@ -570,11 +570,27 @@ export const EXTENDED_RESULT_RECORD_LEN = 114;
 /**
  * How long a split 0xB1 whose first part carried the weight waits for its
  * other parts when a configured user's profile frame went out (#501, D103).
- * The parts of a burst came 0 to 97 ms apart in the one log that shows them
- * and the first part 0.12 to 0.2 s after the last 0xB4, so 5 s is generous;
- * the cost is only paid when parts are lost, as a weigh-in 5 s later.
+ * Parts 2 and 3 came 0 to 97 ms apart in the log of 2026-11-09, and in the two
+ * whole triples of 2026-11-15 part 2 came 1 ms and part 3 93 and 104 ms after
+ * part 1; the first part came 0.12 to 0.2 s after the last 0xB4. So 5 s is
+ * generous; the cost is only paid when parts are lost, as a weigh-in 5 s later.
  */
 export const EXTENDED_RESULT_PARTS_HOLD_MS = 5_000;
+
+/**
+ * How far a 0xB1 put together from several parts may have its BMR from
+ * Katch-McArdle on its own lean mass (370 + 21.6 x lean kg) and still count as
+ * the parts of one weigh-in (#501, D103): JOINED_BMR_TOLERANCE_BASE_KCAL plus
+ * JOINED_BMR_TOLERANCE_PER_KG_KCAL per kg of weight (joinedBmrToleranceKcal).
+ * The rounding of the inputs alone can move the difference by up to about
+ * 0.6 + 0.0108 x weight kcal (BMR to a whole kcal, lean mass to 0.1 %, weight
+ * to 0.01 kg), so the allowance grows with the weight. The two whole triples of
+ * the CS10G logged are within 0.4 kcal at 78.5 kg, where 1.9 is allowed; the mix
+ * of two weigh-ins in the fixtures is further off. One-part records do not need
+ * it: they cannot mix two weigh-ins.
+ */
+export const JOINED_BMR_TOLERANCE_BASE_KCAL = 1;
+export const JOINED_BMR_TOLERANCE_PER_KG_KCAL = 0.011;
 
 /**
  * The 19-byte dialect's weigh-in stream (Arboleaf, #331, D037).

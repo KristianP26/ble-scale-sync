@@ -5,7 +5,84 @@
   },
   "reading": {
     "weight": 78.5,
-    "impedance": 0
+    "impedance": 0,
+    "scaleComposition": {
+      "result": {
+        "slot": 2,
+        "weight": 78.5,
+        "original": [
+          274,
+          246.2,
+          272.7,
+          244.1,
+          262.4,
+          235.8,
+          252.8,
+          226.1,
+          14.7,
+          7
+        ],
+        "adjusted": [
+          270.4,
+          240.2,
+          271.7,
+          241.6,
+          267.4,
+          237.6,
+          262.3,
+          232,
+          21.5,
+          18.4
+        ],
+        "fatPercent": 20.3,
+        "heartRate": 0
+      },
+      "composition": {
+        "bmi": 25.1,
+        "water": 57.5,
+        "muscle": 75.7,
+        "visceral": 8,
+        "bodyAge": 49,
+        "bmr": 1721,
+        "protein": 18.1,
+        "heartIndex": 0,
+        "bone": 3.9,
+        "lbm": 79.7,
+        "subcutaneousFat": 17.8,
+        "skeletalMuscle": 51.5,
+        "score": 84.9,
+        "bodyShape": 8
+      },
+      "visit": {
+        "slot": 2,
+        "frame": [
+          160,
+          13,
+          2,
+          2,
+          3,
+          232,
+          0,
+          40,
+          6,
+          234,
+          4,
+          2,
+          186
+        ],
+        "algorithmFromOption": true
+      },
+      "reply": {
+        "slot": 2,
+        "ok": true
+      },
+      "valueType": 1,
+      "measuredAfterVisit": false,
+      "liveWeightAfterVisit": null,
+      "a4PreludeSent": false,
+      "requiresAlgorithmOption": true,
+      "exportsSkeletalMuscle": true
+    }
   },
   "history": [],
   "subscribes": [
