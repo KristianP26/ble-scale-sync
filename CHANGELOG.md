@@ -4,6 +4,30 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.43.0](https://github.com/KristianP26/ble-scale-sync/compare/v1.42.0...v1.43.0) (2026-11-30)
+
+
+### Added
+
+* **addon:** import the Garmin region marker together with the token ([4d11284](https://github.com/KristianP26/ble-scale-sync/commit/4d1128494ab3539335b572812414a2175602b892))
+* **garmin:** support Garmin China accounts (garmin.cn) ([0adf82b](https://github.com/KristianP26/ble-scale-sync/commit/0adf82b72e7454d5d21b8a3ff7cb236dac485dca))
+* **qn:** use the scale's own body composition from a 0xb1 in several parts ([b5dc64f](https://github.com/KristianP26/ble-scale-sync/commit/b5dc64f7b36e667fb734819523b8535d7b5c6097)), closes [#501](https://github.com/KristianP26/ble-scale-sync/issues/501) [#331](https://github.com/KristianP26/ble-scale-sync/issues/331)
+* **senssun-if-b7:** decode the 01 03 28 frame variant (Grifema GA2001) ([#545](https://github.com/KristianP26/ble-scale-sync/issues/545)) ([961e006](https://github.com/KristianP26/ble-scale-sync/commit/961e006b3b20b378034620013e309d0f0da0ffd2))
+
+
+### Fixed
+
+* **garmin:** keep the region of a token directory when setup runs again ([93948c5](https://github.com/KristianP26/ble-scale-sync/commit/93948c595aac55ccb20c59aa7a7ee14f50ada5e5))
+* **garmin:** warn about an unusable region setting and log the region used ([198be12](https://github.com/KristianP26/ble-scale-sync/commit/198be12e6c5ceb0de12f2bc1615073e10ebfd836))
+* **garmin:** write the region marker atomically and do not fail setup on it ([9b37123](https://github.com/KristianP26/ble-scale-sync/commit/9b371231bae6d12f928dd3a9464e5f30ca80d1bd))
+* **ha-bluetooth:** keep the process alive while waiting to reconnect ([#546](https://github.com/KristianP26/ble-scale-sync/issues/546)) ([cf2f6ca](https://github.com/KristianP26/ble-scale-sync/commit/cf2f6ca8e5fe2e016f3adfd9714d1dd79d687f6b))
+* **qn:** send the profile height in whole centimetres, as the vendor app does ([e3440e5](https://github.com/KristianP26/ble-scale-sync/commit/e3440e5a29d6bec709b5b7f96d71068ba312e461)), closes [#501](https://github.com/KristianP26/ble-scale-sync/issues/501)
+
+
+### Docs
+
+* **garmin:** document Garmin China accounts ([bbc62b3](https://github.com/KristianP26/ble-scale-sync/commit/bbc62b39a38c80b30f999d72e63c80d0eb809fa7))
+
 ## [1.42.0](https://github.com/KristianP26/ble-scale-sync/compare/v1.41.0...v1.42.0) (2026-11-19)
 
 
