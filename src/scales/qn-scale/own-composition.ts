@@ -24,9 +24,9 @@ export const seconds = (ms: number | null): string =>
 
 /**
  * The scale's own results for one weigh-in (the 19-byte result block of the
- * 19-byte dialect and the CS10K, #530, or the 20-byte dialect's one-part
- * 0xB1), and what this session sent it and heard back, pinned to the reading
- * they belong to (#331).
+ * 19-byte dialect and the CS10K, #530, or the 20-byte dialect's 0xB1, in one
+ * part or put together from several, D103), and what this session sent it and
+ * heard back, pinned to the reading they belong to (#331).
  */
 export interface ScaleCompositionPin {
   result: EightResult;
@@ -68,6 +68,17 @@ export interface ScaleCompositionPin {
   exportsSkeletalMuscle?: true;
 }
 
+/**
+ * What the session sent the scale and heard back, at the moment the scale's
+ * result starts to come in. The 20-byte dialect takes it when the first part of
+ * a 0xB1 arrives, so a live frame that follows (the scale streams them while it
+ * measures) does not change the verdict on a record put together later (D103).
+ */
+export type ScaleCompositionContext = Pick<
+  ScaleCompositionPin,
+  'visit' | 'reply' | 'valueType' | 'measuredAfterVisit' | 'liveWeightAfterVisit' | 'a4PreludeSent'
+>;
+
 /** How far the 0xB1's lean mass and body fat may sum from 100 % (two 0.1 roundings). */
 const LEAN_FAT_SUM_TOLERANCE = 0.2 + 1e-9;
 
@@ -76,8 +87,8 @@ const LEAN_FAT_SUM_TOLERANCE = 0.2 + 1e-9;
  * user it was matched to, or null when it does (#331).
  *
  * The scale computes it for the profile in the visit frame we sent (age,
- * height in mm, sex; its BMI in 0x15 fits the height we sent, not the app's),
- * and for nothing else we can check. So it is used only when the scale
+ * height in whole cm as mm, sex; its BMI in 0x15 fits the height we sent, not
+ * the app's), and for nothing else we can check. So it is used only when the scale
  * accepted that profile and measured after accepting it (a live frame after
  * the acceptance, or its first answer to the 0x22 at least
  * MEASURED_ANSWER_MIN_MS after it: the scale sends nothing during its BIA,
@@ -90,10 +101,7 @@ const LEAN_FAT_SUM_TOLERANCE = 0.2 + 1e-9;
  * with, so it is never used there. On the 20-byte dialect also see
  * `requiresAlgorithmOption`.
  */
-export function scaleCompositionRejection(
-  pin: ScaleCompositionPin,
-  profile: UserProfile,
-): string | null {
+function scaleCompositionRejection(pin: ScaleCompositionPin, profile: UserProfile): string | null {
   const { visit, reply, result, composition } = pin;
   if (!visit) return 'this session sent the scale no profile of a configured user';
   if (pin.requiresAlgorithmOption && !visit.algorithmFromOption) {

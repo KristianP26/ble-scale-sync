@@ -1,0 +1,180 @@
+{
+  "settled": {
+    "by": "reading",
+    "atMs": 15225
+  },
+  "reading": {
+    "weight": 78.5,
+    "impedance": 0,
+    "scaleComposition": {
+      "result": {
+        "slot": 2,
+        "weight": 78.5,
+        "original": [
+          273.8,
+          246,
+          276.3,
+          247.5,
+          259.6,
+          233.9,
+          255.1,
+          228.1,
+          13.6,
+          6.1
+        ],
+        "adjusted": [
+          270.4,
+          240.2,
+          271.7,
+          241.6,
+          267.4,
+          237.6,
+          262.3,
+          232,
+          21.5,
+          18.4
+        ],
+        "fatPercent": 20.3,
+        "heartRate": 0
+      },
+      "composition": {
+        "bmi": 25.1,
+        "water": 57.5,
+        "muscle": 75.7,
+        "visceral": 8,
+        "bodyAge": 49,
+        "bmr": 1721,
+        "protein": 18.1,
+        "heartIndex": 0,
+        "bone": 3.9,
+        "lbm": 79.7,
+        "subcutaneousFat": 17.8,
+        "skeletalMuscle": 51.5,
+        "score": 84.9,
+        "bodyShape": 8
+      },
+      "visit": {
+        "slot": 2,
+        "frame": [
+          160,
+          13,
+          2,
+          2,
+          3,
+          232,
+          0,
+          40,
+          6,
+          234,
+          4,
+          2,
+          186
+        ],
+        "algorithmFromOption": true
+      },
+      "reply": {
+        "slot": 2,
+        "ok": true
+      },
+      "valueType": 1,
+      "measuredAfterVisit": true,
+      "liveWeightAfterVisit": 78.5,
+      "a4PreludeSent": false,
+      "requiresAlgorithmOption": true,
+      "exportsSkeletalMuscle": true
+    }
+  },
+  "history": [],
+  "subscribes": [
+    {
+      "seq": 0,
+      "atMs": 0,
+      "uuid": "fff1"
+    },
+    {
+      "seq": 1,
+      "atMs": 0,
+      "uuid": "ae02"
+    }
+  ],
+  "writes": [
+    {
+      "seq": 2,
+      "atMs": 0,
+      "uuid": "ae01",
+      "hex": "fedcbac00600020101ef",
+      "withResponse": false
+    },
+    {
+      "seq": 3,
+      "atMs": 200,
+      "uuid": "fff2",
+      "hex": "1309ff01100000002c",
+      "withResponse": false
+    },
+    {
+      "seq": 4,
+      "atMs": 572,
+      "uuid": "fff2",
+      "hex": "2008ffa4d68c325f",
+      "withResponse": false
+    },
+    {
+      "seq": 5,
+      "atMs": 572,
+      "uuid": "ae01",
+      "hex": "0270617373",
+      "withResponse": false
+    },
+    {
+      "seq": 6,
+      "atMs": 929,
+      "uuid": "ae01",
+      "hex": "01d92d188348b7d2b0bce31068e861c2fd",
+      "withResponse": false
+    },
+    {
+      "seq": 7,
+      "atMs": 1088,
+      "uuid": "fff2",
+      "hex": "a00d020203e8002806ea0402ba",
+      "withResponse": false
+    },
+    {
+      "seq": 8,
+      "atMs": 1289,
+      "uuid": "fff2",
+      "hex": "2206ff00052c",
+      "withResponse": false
+    },
+    {
+      "seq": 9,
+      "atMs": 1289,
+      "uuid": "fff2",
+      "hex": "a206021e7840",
+      "withResponse": false
+    },
+    {
+      "seq": 10,
+      "atMs": 1439,
+      "uuid": "fff2",
+      "hex": "a206021e7840",
+      "withResponse": false
+    }
+  ],
+  "rxDropped": 0,
+  "payload": {
+    "weight": 78.5,
+    "impedance": 0,
+    "bmi": 24.94,
+    "bodyFatPercent": 20.3,
+    "waterPercent": 57.5,
+    "boneMass": 3.06,
+    "muscleMass": 59.42,
+    "visceralFat": 8,
+    "physiqueRating": 5,
+    "bmr": 1721,
+    "metabolicAge": 49,
+    "skeletalMusclePercent": 51.5
+  }
+}

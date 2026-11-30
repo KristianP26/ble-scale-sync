@@ -40,7 +40,7 @@ Its `proto` value is the byte ble-scale-sync used for the handshake, and the tex
 ## Setup
 
 1. Set `ble.scale_mac` to the scale's address (`scan` lists it).
-2. Make the first user in `config.yaml` the first user in the vendor app, with the same `birth_date`, `height`, `gender` and `is_athlete`. Several options below send that user's profile to the scale.
+2. Make the first user in `config.yaml` the first user in the vendor app, with the same `birth_date`, `height`, `gender` and `is_athlete`. Several options below send that user's profile to the scale, with the height sent in whole centimetres, as the vendor app does.
 3. Set that user's `last_known_weight`, or a `weight_range` narrow enough that its middle is close to their weight. The scale is sent that number as a weight anchor before the weigh-in.
 4. Weigh in and stay on the scale until its display shows the results.
 
@@ -113,7 +113,7 @@ The scale measures body composition for about 14 seconds after the weight settle
 
 The scale computes body fat, water, muscle, bone, visceral fat, BMR and body age for the profile it was sent. These are exported, with body age as metabolic age, when both hold:
 
-- the weigh-in is matched to a user with exactly the age, height and sex of that profile;
+- the weigh-in is matched to a user with exactly the age, sex and whole-centimetre height of that profile;
 - the scale measured after it accepted the profile.
 
 The log then says `QN: using the scale's own body composition for this weigh-in (#331)`. Otherwise it names the reason and the weigh-in gets the [BMI estimate](/body-composition#body-fat-fallback-deurenberg). With several users, only the first user can get the scale's values. The scale has no athlete mode.
@@ -130,17 +130,21 @@ With `qn_user_key` set, the start command and the anchor go out only after the s
 
 ### Scale body composition on the extended dialect {#scale-body-composition-on-the-extended-dialect}
 
-Experimental. Eight-electrode scales on this dialect, such as the Arboleaf CS10E, compute body fat, water, muscle, bone, skeletal muscle, visceral fat, BMR and body age for the profile they were sent. With `qn_user_key` and [`qn_algorithm`](#algorithm-byte) set, these are exported, with body age as metabolic age, under the same two conditions as on the [19-byte dialect](#arboleaf-scales-19-byte-dialect).
+Experimental. Eight-electrode scales on this dialect, the Arboleaf CS10E and CS10G, compute body fat, water, muscle, bone, skeletal muscle, visceral fat, BMR and body age for the profile they were sent. With `qn_user_key` and [`qn_algorithm`](#algorithm-byte) set, these are exported, with body age as metabolic age, under the same two conditions as on the [19-byte dialect](#arboleaf-scales-19-byte-dialect), and only when the scale streamed a live weight after accepting the profile that matches the weight of the result.
 
 The Arboleaf CS10K is covered under [Arboleaf scales](#arboleaf-scales-19-byte-dialect).
 
-The scale must send its result in one frame, as it does over an ESPHome proxy. When the result arrives split, which happens over the ESP32 proxy, only the weight goes out. With `qn_user_key` set, the session first waits up to 5 seconds for the other parts, and the debug log lists the scale's values from them; report how they compare with the vendor app on [#501](https://github.com/KristianP26/ble-scale-sync/issues/501). Without `qn_algorithm` the normal log names it as the reason and the weigh-in gets the BMI estimate.
+The CS10E sends its result in one frame over an ESPHome proxy, and the CS10G in three parts over the ESP32 proxy. With `qn_user_key` set, the session waits up to 5 seconds for all the parts and uses them like one frame. If a part is missing, or the parts do not belong to one weigh-in, only the weight goes out. Without `qn_algorithm` the normal log names it as the reason and the weigh-in gets the BMI estimate.
 
 ```yaml
 ble:
   qn_user_key: 1000
-  qn_algorithm: 7 # what the vendor's published SDK sends an 8-electrode scale
+  qn_algorithm: 7 # CS10E; use 4 on the CS10G
 ```
+
+On the CS10E set `qn_algorithm: 7`. On the CS10G set `qn_algorithm: 4`, the byte its profile frame already carries, so the option only turns the scale's values on.
+
+The CS10G does not stream a live weight in every session, so a series of weigh-ins can alternate between the scale's values and the BMI estimate. With `estimate_body_composition: false` for the user, the weigh-ins without the scale's values export none instead. A CS10G user that is not in slot 1 of the vendor app also needs [`qn_user_slot`](#user-slot).
 
 These are the scale's own values and can differ from the vendor app. The skeletal muscle percentage is exported as the scale reports it, between 10 and 90 % only. Report on [#331](https://github.com/KristianP26/ble-scale-sync/issues/331) how they compare with the vendor app.
 

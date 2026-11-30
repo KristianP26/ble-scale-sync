@@ -7,6 +7,12 @@
  * `QN RAW` lines carry a whole part. Times are the log's own.
  *
  * Captured, every checksum valid and [1] the length of each part:
+ * - BURSTS_501: the two whole triples of the log of 2026-11-15 (comment
+ *   6901604824), 20:46 and 21:00, all three parts of each weigh-in as logged.
+ *   Parts 2 and 3 are the same bytes in both; part 1 differs in the measured
+ *   channels only. These are the only triples of one burst the logs hold.
+ * - LIVE_FINAL_1115_501: the stable live 0x10 of the 20:46 session of that
+ *   log (the 21:00 one had none).
  * - PAIRS_501: the six parts 2 and 3 that came in single bursts of the log
  *   of 2026-11-09 (comment 6729985263), 00:38 to 01:03. The first part of
  *   those bursts is not in the log, so none of them is a whole triple.
@@ -21,7 +27,8 @@
  * one weigh-in together with parts 2 and 3 of another, to run the join and the
  * session with the real bytes. A derived triple says nothing about the order
  * or timing of the parts of one burst; the relations the tests check rest on
- * the captured parts.
+ * the captured parts. The two BURSTS_501 are whole, so a test that needs the
+ * order and timing of one burst uses those.
  *
  * Rewritten: nothing. No 0xB1 part and no 0x10 frame holds the MAC or any
  * other identifier; the scale's 0x12 and advertisement, which echo the MAC,
@@ -32,6 +39,7 @@
 
 const LOG_1 = '#501 comment 6729985263, DEBUG log 2026-11-09';
 const LOG_2 = '#501 comment 6752711425, DEBUG log 2026-11-09 (evening)';
+const LOG_3 = '#501 comment 6901604824, DEBUG log 2026-11-15';
 
 const bytes = (hex: string): Buffer => Buffer.from(hex, 'hex');
 
@@ -52,6 +60,19 @@ export interface FirstPart {
   source: string;
   at: string;
   p1: Buffer;
+}
+
+/** All three parts of one burst, as logged. */
+export interface Burst {
+  provenance: 'captured';
+  source: string;
+  /** Log time (date and time) of part 1, and of parts 2 and 3 (time). */
+  at1: string;
+  at2: string;
+  at3: string;
+  p1: Buffer;
+  p2: Buffer;
+  p3: Buffer;
 }
 
 /** A first part with parts 2 and 3 from another weigh-in. */
@@ -77,6 +98,17 @@ const first = (at: string, source: string, p1: string): FirstPart => ({
   source,
   at,
   p1: bytes(p1),
+});
+
+const burst = (at1: string, at2: string, at3: string, p: [string, string, string]): Burst => ({
+  provenance: 'captured',
+  source: LOG_3,
+  at1,
+  at2,
+  at3,
+  p1: bytes(p[0]),
+  p2: bytes(p[1]),
+  p3: bytes(p[2]),
 });
 
 /** Six pairs of parts 2 and 3, in log order. */
@@ -158,6 +190,37 @@ export const LIVE_FINAL_501 = {
     '2026-11-09 01:06:54.943',
   ],
   frame: bytes('10140201111e55000000000000000000000000ab'),
+};
+
+/**
+ * The two whole triples of the log of 2026-11-15, in log order: the weigh-ins
+ * of 20:46 and 21:00, each at the same stable weight. Parts 2 and 3 are
+ * byte-identical in both.
+ */
+export const BURSTS_501: readonly Burst[] = [
+  burst('2026-11-15 20:46:42.647', '20:46:42.648', '20:46:42.751', [
+    'b12d030102aa1eb20a9c09cb0aab09240a2309f709e90888003d00900a62099d0a7009720a48093f0a1009d7d1',
+    'b12d030200b800cb000001fb003f02f5020831b906b5000027001d03b2000302510308a46950011e6a50016941',
+    'b127030308c6027368500177665001d65d5001605e50013407a603ce5c50019f5a5001700901be',
+  ]),
+  burst('2026-11-15 21:00:11.925', '21:00:11.927', '21:00:12.018', [
+    'b12d030102aa1eb40a9e09a70a8909400a3609e009d50893004600900a62099d0a7009720a48093f0a1009d7a7',
+    'b12d030200b800cb000001fb003f02f5020831b906b5000027001d03b2000302510308a46950011e6a50016941',
+    'b127030308c6027368500177665001d65d5001605e50013407a603ce5c50019f5a5001700901be',
+  ]),
+];
+
+/**
+ * The stable live frame (0x10, status 01, user slot 2) of the 20:46 session of
+ * the log of 2026-11-15, at the weight of its 0xB1; the scale sent it right
+ * after it accepted the profile, 13.7 s before the 0xB1. The 21:00 session had
+ * none.
+ */
+export const LIVE_FINAL_1115_501 = {
+  provenance: 'captured' as const,
+  source: LOG_3,
+  at: ['2026-11-15 20:46:28.960'],
+  frame: bytes('10140201111eaa00000000000000000000000000'),
 };
 
 /**

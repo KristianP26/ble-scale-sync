@@ -9,6 +9,8 @@
 import type { Gender } from '../../interfaces/scale-adapter.js';
 import {
   EXTENDED_RESULT_RECORD_LEN,
+  JOINED_BMR_TOLERANCE_BASE_KCAL,
+  JOINED_BMR_TOLERANCE_PER_KG_KCAL,
   RESULT_ACK_MEASURED,
   RESULT_ACK_OPCODE,
   RESULT_OPCODE_B1,
@@ -554,10 +556,11 @@ export function joinExtendedResultParts(parts: readonly Buffer[]): Buffer | null
 }
 
 /**
- * Relations the scale's own results satisfy in every extended 0xB1 looked at
- * (hypothesis): the checks that tell a record put together from
- * the parts of one weigh-in from a mix of two. All differences, 0 when it
- * holds; read as a log line, not as a gate (#501).
+ * Relations the scale's own results satisfy in the extended 0xB1 looked at
+ * (hypothesis): the checks that tell a record put together from the parts of
+ * one weigh-in from a mix of two. All differences, 0 when it holds. They go to
+ * the log; only the BMR relation also gates a joined record, in ext20.ts
+ * pinJoinedRecord (joinedBmrToleranceKcal, #501).
  */
 export interface ExtendedResultChecks {
   /** lean body mass % + body fat %, 100 when it holds. */
@@ -587,6 +590,16 @@ export function extendedResultChecks(decoded: ExtendedResult): ExtendedResultChe
         ? to2(Math.sqrt(result.weight / decoded.bmiFine) * 100)
         : null,
   };
+}
+
+/**
+ * How far the BMR of a joined record may be from Katch-McArdle on its own lean
+ * mass (ExtendedResultChecks.bmrVsKatchMcArdle) and still count as one
+ * weigh-in: a base plus an allowance per kg, because the rounding of the
+ * inputs grows with the weight (JOINED_BMR_TOLERANCE_BASE_KCAL).
+ */
+export function joinedBmrToleranceKcal(weightKg: number): number {
+  return JOINED_BMR_TOLERANCE_BASE_KCAL + JOINED_BMR_TOLERANCE_PER_KG_KCAL * weightKg;
 }
 
 /** Exchange bits `i` and `j` of a byte. */
@@ -633,7 +646,10 @@ export interface UserProfileFrameOptions {
 
 /**
  * Build the A00D #2 user profile frame ("visit") from an age, a height in cm
- * and a sex.
+ * and a sex. The height goes out in whole centimetres, as millimetres (cm x
+ * 10), as the vendor app sends it (#501, D119), so a profile with a
+ * fraction of a centimetre does not reach the scale as a height the app never
+ * sends.
  *
  *   a0 0d 02 <slot> <key u16 BE> <sex> <age> <height mm, u16 BE> <algorithm> 02 <cs>
  *
@@ -666,7 +682,7 @@ export function buildUserProfileFrame(
     ? Math.min(0xff, Math.max(1, Math.round(age)))
     : OPENSCALE_PROFILE_AGE;
   const mm = Number.isFinite(heightCm)
-    ? Math.min(0xffff, Math.max(0, Math.round(heightCm * 10)))
+    ? Math.min(0xffff, Math.max(0, Math.round(heightCm) * 10))
     : OPENSCALE_PROFILE_HEIGHT_MM;
   const cmd = [
     0xa0,

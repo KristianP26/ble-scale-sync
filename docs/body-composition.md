@@ -118,7 +118,7 @@ On firmware that sends it, the scale's own body fat is used, and water, muscle, 
 
 - Arboleaf and other 19-byte QN scales
 - Arboleaf CS10K (with `ble.qn_user_key`)
-- Arboleaf CS10E on the 20-byte QN dialect (Experimental, with `ble.qn_algorithm`)
+- Arboleaf CS10E and CS10G on the 20-byte QN dialect (Experimental, with `ble.qn_algorithm`)
 - Renpho R-MSC04
 - Huawei CH100 / AH100 (body fat only)
 

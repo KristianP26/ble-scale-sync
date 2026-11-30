@@ -27,7 +27,7 @@ Webhook, InfluxDB, Ntfy, Telegram, Wger, HealthLog, Dreeve, Intervals.icu, Runal
 | <DocIcon id="healthlog" /> [HealthLog](#healthlog) | Weight and body composition to a HealthLog instance |
 | <DocIcon id="dreeve" /> [Dreeve](#dreeve) | Weight to a self-hosted Dreeve instance |
 
-MQTT, Webhook, File JSONL and InfluxDB also receive the skeletal muscle percentage and the segment impedances, for weigh-ins that carry them. The [Renpho R-MSC04](/guide/scales/renpho#r-msc04-morphoscan-nova) sends both, and the [Arboleaf CS10E on the 20-byte QN dialect](/guide/scales/qn#scale-body-composition-on-the-extended-dialect) sends the skeletal muscle percentage. Ntfy and Telegram show only the skeletal muscle percentage; CSV and the other targets get the same fields for every scale.
+MQTT, Webhook, File JSONL and InfluxDB also receive the skeletal muscle percentage and the segment impedances, for weigh-ins that carry them. The [Renpho R-MSC04](/guide/scales/renpho#r-msc04-morphoscan-nova) sends both, and the [Arboleaf CS10E and CS10G on the 20-byte QN dialect](/guide/scales/qn#scale-body-composition-on-the-extended-dialect) send the skeletal muscle percentage. Ntfy and Telegram show only the skeletal muscle percentage; CSV and the other targets get the same fields for every scale.
 
 ## Garmin Connect {#garmin}
 
@@ -75,6 +75,22 @@ docker run --rm -it \
 The Home Assistant add-on signs in on its first start.
 
 For an account with MFA see [Sign in to Garmin with MFA](/guide/home-assistant-addon#mfa-workaround).
+
+### Garmin China accounts {#garmin-china}
+
+Garmin China support is experimental: if the sign-in or an upload fails, open an issue. An account on Garmin Connect China signs in to other hosts than garmin.com, so the setup has to know the region. Set `GARMIN_IS_CN=true` before you run it. In a clone or a standalone install, put it in `.env`:
+
+```ini
+GARMIN_IS_CN=true
+```
+
+In Docker, add `-e GARMIN_IS_CN=true` to the `setup-garmin` command above.
+
+The setup writes the region to `garmin_domain.txt` next to `garmin_tokens.json`, and uploads read it from there, so the app needs no variable. Running the setup again in the same token directory keeps the region; `GARMIN_IS_CN=false` switches it back to garmin.com.
+
+With accounts in both regions, give each user their own `token_dir` and sign in the China user alone with `--user <name>`: the variable applies to every user that one `--all-users` run signs in. Set it for that command only, for example `GARMIN_IS_CN=true ble-scale-sync setup-garmin --user Alice`, and leave it out of `.env`: there it also overrides every user's `garmin_domain.txt` at upload time, so all uploads would go to one region.
+
+Setup and uploads log the region they use, for example `[Garmin] Region: garmin.cn (from garmin_domain.txt)`. `GARMIN_IS_CN` takes `true`, `false`, `1`, `0`, `yes`, `no`, `on` or `off`; any other value is ignored with a warning.
 
 ### Weight only
 

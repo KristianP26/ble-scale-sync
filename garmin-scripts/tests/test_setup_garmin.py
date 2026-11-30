@@ -148,6 +148,198 @@ class AuthenticateTest(unittest.TestCase):
         self.assertIn("API Error 401", output)
 
 
+class RegionTest(unittest.TestCase):
+    """Garmin China accounts: setup logs in on garmin.cn and leaves a marker for the uploader."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.token_dir = self._tmp.name
+        self.addCleanup(self._tmp.cleanup)
+        patcher = mock.patch.dict(os.environ)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        os.environ.pop("GARMIN_IS_CN", None)
+
+    def authenticate(self):
+        with mock.patch.object(setup_garmin, "Garmin", return_value=make_garmin()) as cls:
+            with mock.patch("builtins.input", return_value="123456"):
+                self.assertTrue(setup_garmin.authenticate("a@b.c", "pw", self.token_dir))
+        return cls
+
+    def marker(self):
+        return read(os.path.join(self.token_dir, "garmin_domain.txt"))
+
+    def test_logs_in_on_garmin_com_by_default(self):
+        self.assertIs(self.authenticate().call_args.kwargs["is_cn"], False)
+        self.assertEqual(self.marker(), "com")
+
+    def test_env_selects_garmin_cn_and_the_marker_records_it(self):
+        os.environ["GARMIN_IS_CN"] = "true"
+        self.assertIs(self.authenticate().call_args.kwargs["is_cn"], True)
+        self.assertEqual(self.marker(), "cn")
+
+    def authenticate_output(self):
+        with mock.patch.object(setup_garmin, "Garmin", return_value=make_garmin()) as cls:
+            with mock.patch("builtins.print") as printed:
+                self.assertTrue(setup_garmin.authenticate("a@b.c", "pw", self.token_dir))
+        lines = [str(call.args[0]) for call in printed.call_args_list]
+        return lines, cls
+
+    def test_prints_the_region_before_logging_in_on_every_run(self):
+        lines, _ = self.authenticate_output()
+        self.assertIn("[Setup] Region: garmin.com (default)", lines)
+        self.assertLess(
+            lines.index("[Setup] Region: garmin.com (default)"),
+            lines.index("[Setup] Logging in..."),
+        )
+        os.environ["GARMIN_IS_CN"] = "true"
+        lines, _ = self.authenticate_output()
+        self.assertIn("[Setup] Region: garmin.cn (from GARMIN_IS_CN)", lines)
+
+    def test_an_unrecognised_env_warns_without_its_value_and_falls_back(self):
+        write(os.path.join(self.token_dir, "garmin_domain.txt"), "cn")
+        os.environ["GARMIN_IS_CN"] = "nope-xyz"
+        lines, cls = self.authenticate_output()
+        self.assertIn("[Setup] Warning: GARMIN_IS_CN is not true or false, so it is ignored", lines)
+        self.assertNotIn("nope-xyz", "\n".join(lines))
+        self.assertIs(cls.call_args.kwargs["is_cn"], True)
+
+    def test_an_unrecognised_marker_warns_without_its_content(self):
+        write(os.path.join(self.token_dir, "garmin_domain.txt"), "hunter2")
+        lines, cls = self.authenticate_output()
+        self.assertTrue(any("does not say cn or com" in line for line in lines))
+        self.assertNotIn("hunter2", "\n".join(lines))
+        self.assertIs(cls.call_args.kwargs["is_cn"], False)
+        self.assertEqual(self.marker(), "com")
+
+    def authenticate_with_failing_marker(self):
+        garmin = make_garmin()
+        with mock.patch.object(setup_garmin, "Garmin", return_value=garmin):
+            with mock.patch.object(
+                setup_garmin, "write_domain_marker", side_effect=OSError("read-only")
+            ):
+                with mock.patch("builtins.print") as printed:
+                    ok = setup_garmin.authenticate("a@b.c", "pw", self.token_dir)
+        output = "\n".join(str(call.args[0]) for call in printed.call_args_list)
+        return ok, garmin, output
+
+    def test_a_marker_that_cannot_be_written_does_not_fail_the_setup(self):
+        ok, garmin, output = self.authenticate_with_failing_marker()
+        self.assertTrue(ok)
+        garmin.client.dump.assert_called_once_with(self.token_dir)
+        self.assertIn("could not write garmin_domain.txt", output)
+
+    def test_a_cn_marker_that_cannot_be_written_names_the_region_and_the_fix(self):
+        os.environ["GARMIN_IS_CN"] = "true"
+        ok, _, output = self.authenticate_with_failing_marker()
+        self.assertTrue(ok)
+        self.assertIn("uploads use garmin.com", output)
+        self.assertIn("make %s writable" % self.token_dir, output)
+        self.assertIn("GARMIN_IS_CN=true", output)
+
+    def test_a_com_marker_that_cannot_be_written_names_the_old_cn_marker_that_stays(self):
+        # The old marker is left in place, so uploads keep going to garmin.cn.
+        write(os.path.join(self.token_dir, "garmin_domain.txt"), "cn")
+        os.environ["GARMIN_IS_CN"] = "false"
+        ok, _, output = self.authenticate_with_failing_marker()
+        self.assertTrue(ok)
+        self.assertIn("uploads use garmin.cn", output)
+        self.assertIn("GARMIN_IS_CN=false", output)
+        self.assertEqual(self.marker(), "cn")
+
+    def test_a_com_marker_that_cannot_be_written_without_an_old_one_names_garmin_com(self):
+        ok, _, output = self.authenticate_with_failing_marker()
+        self.assertTrue(ok)
+        self.assertIn("uploads use garmin.com", output)
+        self.assertIn("GARMIN_IS_CN=false", output)
+
+    @unittest.skipIf(os.name == "nt", "POSIX permission bits")
+    def test_the_token_dir_is_still_restricted_when_the_marker_cannot_be_written(self):
+        garmin = make_garmin()
+
+        def dump(path):
+            target = os.path.join(path, "garmin_tokens.json")
+            with open(target, "w") as f:
+                f.write("{}")
+            os.chmod(target, 0o644)
+
+        garmin.client.dump.side_effect = dump
+        os.chmod(self.token_dir, 0o755)
+        with mock.patch.object(setup_garmin, "Garmin", return_value=garmin):
+            with mock.patch.object(
+                setup_garmin, "write_domain_marker", side_effect=OSError("read-only")
+            ):
+                with mock.patch("builtins.print"):
+                    self.assertTrue(setup_garmin.authenticate("a@b.c", "pw", self.token_dir))
+        self.assertEqual(os.stat(self.token_dir).st_mode & 0o777, 0o700)
+        token_file = os.path.join(self.token_dir, "garmin_tokens.json")
+        self.assertEqual(os.stat(token_file).st_mode & 0o777, 0o600)
+
+    def test_a_failed_dump_leaves_the_old_marker_untouched(self):
+        # The marker follows the token: it must not claim a region for a
+        # token that was never saved.
+        write(os.path.join(self.token_dir, "garmin_domain.txt"), "cn")
+        os.environ["GARMIN_IS_CN"] = "false"
+        garmin = make_garmin()
+        garmin.client.dump.side_effect = OSError("read-only filesystem")
+        with mock.patch.object(setup_garmin, "Garmin", return_value=garmin):
+            with mock.patch("builtins.print"):
+                self.assertFalse(setup_garmin.authenticate("a@b.c", "pw", self.token_dir))
+        self.assertEqual(self.marker(), "cn")
+
+    def test_a_rerun_keeps_the_region_of_the_token_directory(self):
+        write(os.path.join(self.token_dir, "garmin_domain.txt"), "cn")
+        self.assertIs(self.authenticate().call_args.kwargs["is_cn"], True)
+        self.assertEqual(self.marker(), "cn")
+
+    def test_env_switches_a_cn_token_directory_back(self):
+        write(os.path.join(self.token_dir, "garmin_domain.txt"), "cn")
+        os.environ["GARMIN_IS_CN"] = "false"
+        self.assertIs(self.authenticate().call_args.kwargs["is_cn"], False)
+        self.assertEqual(self.marker(), "com")
+
+    def test_each_token_directory_from_config_keeps_its_own_region(self):
+        cn_dir = os.path.join(self.token_dir, "cn")
+        com_dir = os.path.join(self.token_dir, "com")
+        write(os.path.join(cn_dir, "garmin_domain.txt"), "cn")
+        os.makedirs(com_dir)
+        config = {
+            "users": [
+                {
+                    "name": "Alice",
+                    "exporters": [
+                        {"type": "garmin", "email": "a@x", "password": "pw", "token_dir": cn_dir}
+                    ],
+                },
+                {
+                    "name": "Bob",
+                    "exporters": [
+                        {"type": "garmin", "email": "b@x", "password": "pw", "token_dir": com_dir}
+                    ],
+                },
+            ]
+        }
+        with mock.patch.object(setup_garmin, "load_config", return_value=config):
+            with mock.patch.object(
+                setup_garmin, "Garmin", side_effect=lambda *a, **kw: make_garmin()
+            ) as cls:
+                with mock.patch("builtins.print"):
+                    setup_garmin.run_from_config(os.path.join(self.token_dir, "config.yaml"))
+        self.assertEqual([c.kwargs["is_cn"] for c in cls.call_args_list], [True, False])
+        self.assertEqual(read(os.path.join(cn_dir, "garmin_domain.txt")), "cn")
+        self.assertEqual(read(os.path.join(com_dir, "garmin_domain.txt")), "com")
+
+
+class HelpTextTest(unittest.TestCase):
+    def test_help_names_the_china_switch(self):
+        out = io.StringIO()
+        with mock.patch.object(sys, "argv", ["setup_garmin.py", "--help"]):
+            with mock.patch.object(sys, "stdout", out):
+                with self.assertRaises(SystemExit):
+                    setup_garmin.parse_args()
+        self.assertIn("GARMIN_IS_CN=true", out.getvalue())
+
+
 class ResolveEnvRefTest(unittest.TestCase):
     def test_resolves_a_reference(self):
         with mock.patch.dict(os.environ, {"BSS_TEST_PW": "secret"}):
@@ -269,7 +461,13 @@ def run_main(argv, cwd, env=None):
     code under test loads from a .env is dropped again afterwards.
     """
     with mock.patch.dict(os.environ):
-        for key in ("GARMIN_EMAIL", "GARMIN_PASSWORD", "TOKEN_DIR", "BSS_TEST_GARMIN_PW"):
+        for key in (
+            "GARMIN_EMAIL",
+            "GARMIN_PASSWORD",
+            "GARMIN_IS_CN",
+            "TOKEN_DIR",
+            "BSS_TEST_GARMIN_PW",
+        ):
             os.environ.pop(key, None)
         os.environ.update(env or {})
         with _Cwd(cwd):
@@ -289,6 +487,11 @@ def write(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as f:
         f.write(text)
+
+
+def read(path):
+    with open(path) as f:
+        return f.read()
 
 
 class DotenvBesideConfigTest(unittest.TestCase):
