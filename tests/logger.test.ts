@@ -50,6 +50,33 @@ describe('createLogger()', () => {
     expect(output).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} \[X\] msg$/);
   });
 
+  describe('timestamp time zone', () => {
+    const originalTz = process.env.TZ;
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(Date.UTC(2026, 0, 15, 12, 34, 56, 789)));
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      if (originalTz === undefined) delete process.env.TZ;
+      else process.env.TZ = originalTz;
+    });
+
+    it('prints the time in the host time zone', () => {
+      process.env.TZ = 'Europe/Stockholm';
+      createLogger('X').info('msg');
+      expect(logSpy.mock.calls[0][0]).toBe('2026-01-15 13:34:56.789 [X] msg');
+    });
+
+    it('prints UTC when the host runs in UTC', () => {
+      process.env.TZ = 'UTC';
+      createLogger('X').info('msg');
+      expect(logSpy.mock.calls[0][0]).toBe('2026-01-15 12:34:56.789 [X] msg');
+    });
+  });
+
   it('handles messages starting with newlines', () => {
     const log = createLogger('S');
     log.info('\nstarting');

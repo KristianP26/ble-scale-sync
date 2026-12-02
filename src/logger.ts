@@ -42,7 +42,16 @@ export interface Logger {
 export function createLogger(scope: string): Logger {
   const prefix = `[${scope}]`;
   const debugPrefix = `[${scope}:debug]`;
-  const timestamp = (): string => new Date().toISOString().replace('T', ' ').replace('Z', '');
+  // Local time, so the log lines up with the host's clock (TZ). toISOString()
+  // is always UTC, and with its trailing Z removed nothing showed that.
+  const timestamp = (): string => {
+    const d = new Date();
+    const p = (n: number, width = 2): string => String(n).padStart(width, '0');
+    return (
+      `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ` +
+      `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`
+    );
+  };
   const fmt = (pfx: string, raw: string): string => {
     // The last net: also covers an `err.message` or stack logged without errMsg().
     // Redaction runs on the original text, escaping after it: a terminal
