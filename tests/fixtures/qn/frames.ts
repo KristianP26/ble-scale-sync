@@ -67,3 +67,13 @@ export function splitB1(source: Buffer, sizes: number[]): Buffer[] {
     return Buffer.from([...body, body.reduce((a, b) => a + b, 0) & 0xff]);
   });
 }
+
+/**
+ * The most the BMR of a scale record may be off Katch-McArdle on its own body fat
+ * (#501) and still be only rounding of the inputs: BMR to a whole kcal (0.5), body
+ * fat to 0.1 % (21.6 kcal per kg of lean mass, +-0.05 % of the weight) and weight
+ * to 0.01 kg (+-0.005 kg of lean mass).
+ */
+export function katchRounding(weightKg: number, fatPercent: number): number {
+  return 0.5 + 21.6 * weightKg * 0.0005 + 21.6 * ((100 - fatPercent) / 100) * 0.005;
+}

@@ -13,6 +13,9 @@
  *   channels only. These are the only triples of one burst the logs hold.
  * - LIVE_FINAL_1115_501: the stable live 0x10 of the 20:46 session of that
  *   log (the 21:00 one had none).
+ * - BURSTS_1201_501 and LIVE_FINAL_1201_501: the two whole triples of the log
+ *   of 2026-12-01 (comment 7297293485), 01:00:42 and 01:01:14, and a stable
+ *   live 0x10 at their weight.
  * - PAIRS_501: the six parts 2 and 3 that came in single bursts of the log
  *   of 2026-11-09 (comment 6729985263), 00:38 to 01:03. The first part of
  *   those bursts is not in the log, so none of them is a whole triple.
@@ -40,6 +43,7 @@
 const LOG_1 = '#501 comment 6729985263, DEBUG log 2026-11-09';
 const LOG_2 = '#501 comment 6752711425, DEBUG log 2026-11-09 (evening)';
 const LOG_3 = '#501 comment 6901604824, DEBUG log 2026-11-15';
+const LOG_4 = '#501 comment 7297293485, DEBUG log 2026-12-01';
 
 const bytes = (hex: string): Buffer => Buffer.from(hex, 'hex');
 
@@ -100,9 +104,15 @@ const first = (at: string, source: string, p1: string): FirstPart => ({
   p1: bytes(p1),
 });
 
-const burst = (at1: string, at2: string, at3: string, p: [string, string, string]): Burst => ({
+const burst = (
+  at1: string,
+  at2: string,
+  at3: string,
+  p: [string, string, string],
+  source = LOG_3,
+): Burst => ({
   provenance: 'captured',
-  source: LOG_3,
+  source,
   at1,
   at2,
   at3,
@@ -209,6 +219,51 @@ export const BURSTS_501: readonly Burst[] = [
     'b127030308c6027368500177665001d65d5001605e50013407a603ce5c50019f5a5001700901be',
   ]),
 ];
+
+/**
+ * The two whole triples of the log of 2026-12-01 (comment 7297293485, 1.43.0
+ * with `qn_algorithm: 4`), in log order: the weigh-ins of 01:00:42 and 01:01:14,
+ * both at 80.05 kg. Captured: the reporter's values match the vendor app, and
+ * parts 2 and 3 are the same bytes in both. Lean mass + body fat of the record
+ * is 100.1 (the scale rounds each to 0.1 % on its own), which put its BMR 2.62
+ * kcal off Katch-McArdle on the lbm field and 0.89 on its own body fat.
+ */
+export const BURSTS_1201_501: readonly Burst[] = [
+  burst(
+    '2026-12-01 01:00:42.980',
+    '01:00:42.981',
+    '01:00:42.981',
+    [
+      'b12d030102451fc30a9609bc0a9409f609f50854096f0893004c009d0a6909be0a8509470a2509260af908d6bb',
+      'b12d030200b700ce000001fd003c02f3020831ce06b4000028001b03b5000002470308266a4b01676b4b015afd',
+      'b127030308ba02c8664b0180654b01195e4b01365f4b0125073603755b4b01b8594b01cd0901a6',
+    ],
+    LOG_4,
+  ),
+  burst(
+    '2026-12-01 01:01:14.947',
+    '01:01:14.948',
+    '01:01:15.109',
+    [
+      'b12d030102451fcb0aa409d70ab009060afc084f096a08a9005d009d0a6909be0a8509470a2509260af908d63d',
+      'b12d030200b700ce000001fd003c02f3020831ce06b4000028001b03b5000002470308266a4b01676b4b015afd',
+      'b127030308ba02c8664b0180654b01195e4b01365f4b0125073603755b4b01b8594b01cd0901a6',
+    ],
+    LOG_4,
+  ),
+];
+
+/**
+ * The stable live frame (0x10, status 01, user slot 2) of the 01:00:46 session
+ * of the log of 2026-12-01, 14 s before its 0xB1 of 01:01:14, at the weight of
+ * both triples of that log.
+ */
+export const LIVE_FINAL_1201_501 = {
+  provenance: 'captured' as const,
+  source: LOG_4,
+  at: ['2026-12-01 01:01:00.897'],
+  frame: bytes('10140201111f450000000000000000000000009c'),
+};
 
 /**
  * The stable live frame (0x10, status 01, user slot 2) of the 20:46 session of

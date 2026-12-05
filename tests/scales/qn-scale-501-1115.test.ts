@@ -6,7 +6,13 @@ import {
   hasValidSumChecksum,
   joinExtendedResultParts,
 } from '../../src/scales/qn-scale/frames.js';
-import { BURSTS_501, LIVE_FINAL_1115_501 } from '../fixtures/qn/cs10g-501-parts.js';
+import {
+  BURSTS_501,
+  BURSTS_1201_501,
+  LIVE_FINAL_1115_501,
+  LIVE_FINAL_1201_501,
+} from '../fixtures/qn/cs10g-501-parts.js';
+import { katchRounding } from '../fixtures/qn/frames.js';
 import {
   SESSION_1115_2046,
   SESSION_1115_2100,
@@ -28,8 +34,11 @@ const recordOf = (i: number) => {
   return decodeExtendedResult(joined)!;
 };
 
-describe('the 0xB1 triples of the CS10G log of 2026-11-15 (#501)', () => {
-  it.each(BURSTS_501.map((b) => [b.at1, b] as const))(
+describe.each([
+  ['2026-11-15', BURSTS_501, LIVE_FINAL_1115_501],
+  ['2026-12-01', BURSTS_1201_501, LIVE_FINAL_1201_501],
+] as const)('the 0xB1 triples of the CS10G log of %s (#501)', (_day, bursts, live) => {
+  it.each(bursts.map((b) => [b.at1, b] as const))(
     'came as parts of 45, 45 and 39 bytes with [1] their length and [3] 1 to 3 (%s)',
     (_at, b) => {
       for (const [part, index, length] of [
@@ -45,7 +54,7 @@ describe('the 0xB1 triples of the CS10G log of 2026-11-15 (#501)', () => {
   );
 
   it('has parts 2 and 3 that are the same bytes in both, and a part 1 that differs in the measured channels only', () => {
-    const [a, b] = BURSTS_501;
+    const [a, b] = bursts;
     expect(a.p2.equals(b.p2)).toBe(true);
     expect(a.p3.equals(b.p3)).toBe(true);
     const differing = [...a.p1.keys()].filter((i) => a.p1[i] !== b.p1[i]);
@@ -59,20 +68,19 @@ describe('the 0xB1 triples of the CS10G log of 2026-11-15 (#501)', () => {
     expect(a.p1.subarray(27, 44).equals(b.p1.subarray(27, 44))).toBe(true);
   });
 
-  it.each(BURSTS_501.map((b, i) => [b.at1, i] as const))(
-    'joins to a record of user slot 2 at the weight of the live frame (%s)',
-    (_at, i) => {
-      const decoded = recordOf(i);
+  it('has a stable live frame of user slot 2 at the weight of its triples, with a valid checksum', () => {
+    for (const b of bursts) {
+      const decoded = decodeExtendedResult(joinExtendedResultParts([b.p1, b.p2, b.p3])!)!;
+      // The live 0x10 is big-endian at [5..6], the 0xB1 little-endian.
+      expect(live.frame.readUInt16BE(5) / 100).toBe(decoded.result.weight);
       expect(decoded.result.slot).toBe(2);
-      if (i === 0) {
-        // The live 0x10 is big-endian at [5..6], the 0xB1 little-endian.
-        expect(LIVE_FINAL_1115_501.frame.readUInt16BE(5) / 100).toBe(decoded.result.weight);
-        expect(hasValidSumChecksum(LIVE_FINAL_1115_501.frame)).toBe(true);
-        expect(LIVE_FINAL_1115_501.frame.subarray(2, 4)).toEqual(Buffer.from([0x02, 0x01]));
-      }
-    },
-  );
+    }
+    expect(hasValidSumChecksum(live.frame)).toBe(true);
+    expect(live.frame.subarray(2, 4)).toEqual(Buffer.from([0x02, 0x01]));
+  });
+});
 
+describe('the 0xB1 triples of the CS10G log of 2026-11-15, decoded (#501)', () => {
   it.each(BURSTS_501.map((b, i) => [b.at1, i] as const))(
     'holds the relations of the scale record, and a BMI that is not bmiFine (%s)',
     (_at, i) => {
@@ -80,11 +88,10 @@ describe('the 0xB1 triples of the CS10G log of 2026-11-15 (#501)', () => {
       const c = extendedResultChecks(decoded);
       expect(c.leanPlusFat).toBeCloseTo(100, 5);
       expect(Math.abs(c.muscleVsLeanLessBone)).toBeLessThanOrEqual(0.1 + 1e-9);
-      // The BMR is a whole kcal (0.5), the lean mass has 0.1 % (21.6 kcal per kg of lean mass
-      // at +-0.05 % of the weight) and the weight 0.01 kg.
       const w = decoded.result.weight;
-      const rounding = 0.5 + 21.6 * w * 0.0005 + 21.6 * (decoded.composition.lbm / 100) * 0.005;
-      expect(Math.abs(c.bmrVsKatchMcArdle)).toBeLessThanOrEqual(rounding);
+      expect(Math.abs(c.bmrVsKatchMcArdle)).toBeLessThanOrEqual(
+        katchRounding(w, decoded.result.fatPercent),
+      );
       expect(Math.abs(c.bmrVsKatchMcArdle)).toBeLessThanOrEqual(2);
       // bmiFine is no detector of a mixed record: here it is half a point off a BMI that is
       // right for the whole-cm height (hypothesis, #501), so no check reads it.
