@@ -3,7 +3,7 @@
 # bumps; CI runs the Garmin uploader tests against them.
 garminconnect==0.3.20
 python-dotenv==1.2.4
-pyyaml==6.0.3
+pyyaml==6.0.4
 # Transitive (garminconnect). Pinned as well: its cffi dependency has no
 # linux/arm/v7 wheel and is compiled from source there, so an unannounced
 # release can break that build.
