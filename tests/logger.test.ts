@@ -46,8 +46,8 @@ describe('createLogger()', () => {
     const log = createLogger('X');
     log.info('msg');
     const output = logSpy.mock.calls[0][0] as string;
-    // Timestamp format: "2026-02-13 12:34:56.789 [X] msg"
-    expect(output).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} \[X\] msg$/);
+    // Timestamp format: "2026-02-13 12:34:56.789+01:00 [X] msg"
+    expect(output).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}[+-]\d{2}:\d{2} \[X\] msg$/);
   });
 
   describe('timestamp time zone', () => {
@@ -67,13 +67,32 @@ describe('createLogger()', () => {
     it('prints the time in the host time zone', () => {
       process.env.TZ = 'Europe/Stockholm';
       createLogger('X').info('msg');
-      expect(logSpy.mock.calls[0][0]).toBe('2026-01-15 13:34:56.789 [X] msg');
+      expect(logSpy.mock.calls[0][0]).toBe('2026-01-15 13:34:56.789+01:00 [X] msg');
     });
 
     it('prints UTC when the host runs in UTC', () => {
       process.env.TZ = 'UTC';
       createLogger('X').info('msg');
-      expect(logSpy.mock.calls[0][0]).toBe('2026-01-15 12:34:56.789 [X] msg');
+      expect(logSpy.mock.calls[0][0]).toBe('2026-01-15 12:34:56.789+00:00 [X] msg');
+    });
+
+    it('prints a negative half-hour offset with its sign', () => {
+      process.env.TZ = 'America/St_Johns';
+      createLogger('X').info('msg');
+      expect(logSpy.mock.calls[0][0]).toBe('2026-01-15 09:04:56.789-03:30 [X] msg');
+    });
+
+    it('prints a positive half-hour offset', () => {
+      process.env.TZ = 'Asia/Kolkata';
+      createLogger('X').info('msg');
+      expect(logSpy.mock.calls[0][0]).toBe('2026-01-15 18:04:56.789+05:30 [X] msg');
+    });
+
+    it('uses the offset in force at that instant, so summer time differs', () => {
+      process.env.TZ = 'Europe/Stockholm';
+      vi.setSystemTime(new Date(Date.UTC(2026, 6, 15, 12, 34, 56, 789)));
+      createLogger('X').info('msg');
+      expect(logSpy.mock.calls[0][0]).toBe('2026-07-15 14:34:56.789+02:00 [X] msg');
     });
   });
 

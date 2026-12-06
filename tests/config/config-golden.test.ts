@@ -27,7 +27,7 @@ const capture = (...args: unknown[]): void => {
     args
       .map(String)
       .join(' ')
-      .replace(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} /, ''),
+      .replace(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}[+-]\d\d:\d\d /, ''),
   );
 };
 
