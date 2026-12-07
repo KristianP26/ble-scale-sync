@@ -513,9 +513,12 @@ export class SenssunIfB2Adapter implements ScaleAdapterCore, HoldForComposition 
     s.candidateWeight = weightKg;
     s.selectionTimer = setTimeout(() => {
       const weight = s.candidateWeight;
-      if (this.s !== s || !s.ctx || weight === undefined || s.completed) return;
+      if (this.s !== s || weight === undefined || s.completed) return;
       s.candidateWeight = undefined;
       s.selectionTimer = undefined;
+      // Fired before onConnected set ctx: drop the candidate, or the guard above
+      // swallows every later frame of this weight and no profile is written.
+      if (!s.ctx) return;
       s.selectionAttempted = true;
       s.stableWeight = weight;
       // Once per weigh-in, on the settled weight. Nobody matching still writes

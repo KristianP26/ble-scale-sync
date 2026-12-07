@@ -349,6 +349,19 @@ describe('Senssun IF_B2 session state', () => {
     expect(lookup).toHaveBeenCalledExactlyOnceWith(W);
   });
 
+  it('writes the profile when the first live weight settled before the connection was ready', async () => {
+    const writes: Array<{ uuid: string; data: Buffer; withResponse: boolean }> = [];
+    const adapter = new SenssunIfB2Adapter();
+    adapter.parseNotification(quietLive);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(writes).toEqual([]);
+
+    await connect(adapter, writes);
+    adapter.parseNotification(quietLive);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(writes).toEqual([{ uuid: uuid16(0xfff2), data: profileCommand, withResponse: true }]);
+  });
+
   it('looks the profile up once per weigh-in, on the settled weight', async () => {
     const lookup = vi.fn(() => profile);
     const adapter = new SenssunIfB2Adapter();
