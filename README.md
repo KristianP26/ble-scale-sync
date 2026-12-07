@@ -71,7 +71,7 @@ If your scale is not found or its values look wrong, follow [Troubleshooting](ht
 
 <!-- contributors:start - generated from git history by src/tools/sync-contributors.ts, do not edit by hand -->
 <table><tr>
-<td align="center"><a href="https://github.com/KristianP26"><img src="https://avatars.githubusercontent.com/u/28766334?v=4" width="60" height="60" alt="KristianP26"><br><sub>KristianP26</sub></a><br><sub>1,445 commits</sub></td>
+<td align="center"><a href="https://github.com/KristianP26"><img src="https://avatars.githubusercontent.com/u/28766334?v=4" width="60" height="60" alt="KristianP26"><br><sub>KristianP26</sub></a><br><sub>1,456 commits</sub></td>
 <td align="center"><a href="https://github.com/APIUM"><img src="https://avatars.githubusercontent.com/u/9067013?v=4" width="60" height="60" alt="APIUM"><br><sub>APIUM</sub></a><br><sub>34 commits</sub></td>
 <td align="center"><a href="https://github.com/alasano"><img src="https://avatars.githubusercontent.com/u/14372930?v=4" width="60" height="60" alt="alasano"><br><sub>alasano</sub></a><br><sub>8 commits</sub></td>
 <td align="center"><a href="https://github.com/marcelorodrigo"><img src="https://avatars.githubusercontent.com/u/443962?v=4" width="60" height="60" alt="marcelorodrigo"><br><sub>marcelorodrigo</sub></a><br><sub>7 commits</sub></td>
@@ -80,6 +80,7 @@ If your scale is not found or its values look wrong, follow [Troubleshooting](ht
 <td align="center"><a href="https://github.com/albert-canfield"><img src="https://avatars.githubusercontent.com/u/153834574?v=4" width="60" height="60" alt="albert-canfield"><br><sub>albert-canfield</sub></a><br><sub>3 commits</sub></td>
 <td align="center"><a href="https://github.com/ibrokemypie"><img src="https://avatars.githubusercontent.com/u/7827846?v=4" width="60" height="60" alt="ibrokemypie"><br><sub>ibrokemypie</sub></a><br><sub>3 commits</sub></td>
 </tr><tr>
+<td align="center"><a href="https://github.com/NCC-1031"><img src="https://avatars.githubusercontent.com/u/50058210?v=4" width="60" height="60" alt="NCC-1031"><br><sub>NCC-1031</sub></a><br><sub>3 commits</sub></td>
 <td align="center"><a href="https://github.com/fromport"><img src="https://avatars.githubusercontent.com/u/5751308?v=4" width="60" height="60" alt="fromport"><br><sub>fromport</sub></a><br><sub>2 commits</sub></td>
 <td align="center"><a href="https://github.com/O-Palda"><img src="https://avatars.githubusercontent.com/u/68783617?v=4" width="60" height="60" alt="O-Palda"><br><sub>O-Palda</sub></a><br><sub>2 commits</sub></td>
 <td align="center"><a href="https://github.com/chrisauer"><img src="https://avatars.githubusercontent.com/u/884764?v=4" width="60" height="60" alt="chrisauer"><br><sub>chrisauer</sub></a><br><sub>2 commits</sub></td>
@@ -87,7 +88,6 @@ If your scale is not found or its values look wrong, follow [Troubleshooting](ht
 <td align="center"><a href="https://github.com/vargamihaly"><img src="https://avatars.githubusercontent.com/u/20193710?v=4" width="60" height="60" alt="vargamihaly"><br><sub>vargamihaly</sub></a><br><sub>2 commits</sub></td>
 <td align="center"><a href="https://github.com/FridoE"><img src="https://avatars.githubusercontent.com/u/75177010?v=4" width="60" height="60" alt="FridoE"><br><sub>FridoE</sub></a><br><sub>2 commits</sub></td>
 <td align="center"><a href="https://github.com/snajby"><img src="https://avatars.githubusercontent.com/u/4648720?v=4" width="60" height="60" alt="snajby"><br><sub>snajby</sub></a><br><sub>2 commits</sub></td>
-<td align="center"><a href="https://github.com/NCC-1031"><img src="https://avatars.githubusercontent.com/u/50058210?v=4" width="60" height="60" alt="NCC-1031"><br><sub>NCC-1031</sub></a><br><sub>2 commits</sub></td>
 </tr><tr>
 <td align="center"><a href="https://github.com/boildead"><img src="https://avatars.githubusercontent.com/u/17303016?v=4" width="60" height="60" alt="boildead"><br><sub>boildead</sub></a><br><sub>1 commit</sub></td>
 <td align="center"><a href="https://github.com/junaidk"><img src="https://avatars.githubusercontent.com/u/1422281?v=4" width="60" height="60" alt="junaidk"><br><sub>junaidk</sub></a><br><sub>1 commit</sub></td>
@@ -105,6 +105,9 @@ If your scale is not found or its values look wrong, follow [Troubleshooting](ht
 <td align="center"><a href="https://github.com/Nitrogenbear"><img src="https://avatars.githubusercontent.com/u/318078922?v=4" width="60" height="60" alt="Nitrogenbear"><br><sub>Nitrogenbear</sub></a><br><sub>1 commit</sub></td>
 <td align="center"><a href="https://github.com/ziggets"><img src="https://avatars.githubusercontent.com/u/75827402?v=4" width="60" height="60" alt="ziggets"><br><sub>ziggets</sub></a><br><sub>1 commit</sub></td>
 <td align="center"><a href="https://github.com/stee2023"><img src="https://avatars.githubusercontent.com/u/123796753?v=4" width="60" height="60" alt="stee2023"><br><sub>stee2023</sub></a><br><sub>1 commit</sub></td>
+<td align="center"><a href="https://github.com/chrisjenkinson"><img src="https://avatars.githubusercontent.com/u/568142?v=4" width="60" height="60" alt="chrisjenkinson"><br><sub>chrisjenkinson</sub></a><br><sub>1 commit</sub></td>
+</tr><tr>
+<td align="center"><a href="https://github.com/0xG0ez"><img src="https://avatars.githubusercontent.com/u/5155899?v=4" width="60" height="60" alt="0xG0ez"><br><sub>0xG0ez</sub></a><br><sub>1 commit</sub></td>
 </tr></table>
 <!-- contributors:end -->
 
