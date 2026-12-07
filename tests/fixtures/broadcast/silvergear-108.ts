@@ -5,7 +5,9 @@ import type { AdvertFixture } from '../../helpers/replay/broadcast.js';
  * from the iOS PacketLogger captures attached to #297 and from the Foryond
  * FG263LB (AAA002) capture, as cited in tests/scales/silvergear-108.test.ts.
  * A settled weight is partial: the watcher holds it until the post-weigh-in
- * 0x06 frame completes it, or for IMPEDANCE_GRACE_MS. Rewritten: the unit's
+ * 0x06 frame completes it, or for IMPEDANCE_GRACE_MS. That 0x06 frame's
+ * `d[0..1]` field is the foot-to-foot impedance in ohm, so a completed reading
+ * exports body composition. Rewritten: the unit's
  * address, reversed at [0..5], is the fake 02:00:00:00:00:01; the checksum
  * covers the payload [6..11] only.
  */

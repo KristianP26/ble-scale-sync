@@ -401,7 +401,7 @@ describe('ha-bluetooth ReadingWatcher with the Silvergear 108', () => {
     client().emit(SETTLED, MAC);
     expect(await nothingQueuedWithin(w, 885)).toBe(true);
     client().emit(BODY, MAC);
-    expect((await w.nextReading()).reading).toEqual({ weight: 108.48, impedance: 0 });
+    expect((await w.nextReading()).reading).toEqual({ weight: 108.48, impedance: 529 });
 
     // The scale keeps repeating both frames for a while; none of it is a reading.
     client().emit(SETTLED, MAC);
@@ -442,7 +442,7 @@ describe('ha-bluetooth ReadingWatcher with the Silvergear 108', () => {
     client().emit(sg('202d099c0dff'), MAC); // second person settles at 108.86 kg
     await vi.advanceTimersByTimeAsync(1_500);
     client().emit(sg('a2ada0a206f7'), MAC);
-    expect((await w.nextReading()).reading).toEqual({ weight: 108.86, impedance: 0 });
+    expect((await w.nextReading()).reading).toEqual({ weight: 108.86, impedance: 525 });
 
     expect(await nothingQueuedWithin(w, 31_000)).toBe(true);
     await w.stop();
