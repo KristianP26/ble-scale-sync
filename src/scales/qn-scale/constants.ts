@@ -583,11 +583,12 @@ export const EXTENDED_RESULT_PARTS_HOLD_MS = 5_000;
  * the parts of one weigh-in (#501, D103): JOINED_BMR_TOLERANCE_BASE_KCAL plus
  * JOINED_BMR_TOLERANCE_PER_KG_KCAL per kg of weight (joinedBmrToleranceKcal).
  * The rounding of the inputs alone can move the difference by up to about
- * 0.6 + 0.0108 x weight kcal (BMR to a whole kcal, lean mass to 0.1 %, weight
+ * 0.6 + 0.0108 x weight kcal (BMR to a whole kcal, body fat to 0.1 %, weight
  * to 0.01 kg), so the allowance grows with the weight. The two whole triples of
- * the CS10G logged are within 0.4 kcal at 78.5 kg, where 1.9 is allowed; the mix
- * of two weigh-ins in the fixtures is further off. One-part records do not need
- * it: they cannot mix two weigh-ins.
+ * the CS10G logged on 2026-11-15 are within 0.4 kcal at 78.5 kg, where 1.9 is
+ * allowed, and the two of 2026-12-01 within 0.9 kcal at 80.05 kg; the mix of two
+ * weigh-ins in the fixtures is further off. One-part records do not need it:
+ * they cannot mix two weigh-ins.
  */
 export const JOINED_BMR_TOLERANCE_BASE_KCAL = 1;
 export const JOINED_BMR_TOLERANCE_PER_KG_KCAL = 0.011;

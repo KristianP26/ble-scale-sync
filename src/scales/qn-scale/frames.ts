@@ -569,7 +569,12 @@ export interface ExtendedResultChecks {
   muscleVsLeanLessBone: number;
   /** BMI (/10) - bmiFine (/100). */
   bmiVsBmiFine: number;
-  /** BMR - (370 + 21.6 x lean body mass in kg), the Katch-McArdle formula. */
+  /**
+   * BMR - (370 + 21.6 x lean kg), the Katch-McArdle formula, with the lean kg
+   * from the scale's own body fat (weight x (100 - fat %) / 100), not from the
+   * lbm field: the scale rounds lbm and fat to 0.1 % each, and its BMR follows
+   * the body fat (#501).
+   */
   bmrVsKatchMcArdle: number;
   /** The height in cm bmiFine and the weight imply; null without a BMI. */
   impliedHeightCm: number | null;
@@ -579,7 +584,7 @@ const to2 = (v: number): number => Math.round(v * 100) / 100;
 
 export function extendedResultChecks(decoded: ExtendedResult): ExtendedResultChecks {
   const { result, composition } = decoded;
-  const leanKg = (result.weight * composition.lbm) / 100;
+  const leanKg = (result.weight * (100 - result.fatPercent)) / 100;
   return {
     leanPlusFat: to2(composition.lbm + result.fatPercent),
     muscleVsLeanLessBone: to2(composition.muscle - (composition.lbm - composition.bone)),
@@ -594,9 +599,10 @@ export function extendedResultChecks(decoded: ExtendedResult): ExtendedResultChe
 
 /**
  * How far the BMR of a joined record may be from Katch-McArdle on its own lean
- * mass (ExtendedResultChecks.bmrVsKatchMcArdle) and still count as one
- * weigh-in: a base plus an allowance per kg, because the rounding of the
- * inputs grows with the weight (JOINED_BMR_TOLERANCE_BASE_KCAL).
+ * mass (ExtendedResultChecks.bmrVsKatchMcArdle, lean mass from the scale's own
+ * body fat) and still count as one weigh-in: a base plus an allowance per kg,
+ * because the rounding of the inputs grows with the weight
+ * (JOINED_BMR_TOLERANCE_BASE_KCAL).
  */
 export function joinedBmrToleranceKcal(weightKg: number): number {
   return JOINED_BMR_TOLERANCE_BASE_KCAL + JOINED_BMR_TOLERANCE_PER_KG_KCAL * weightKg;

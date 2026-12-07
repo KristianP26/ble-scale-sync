@@ -33,7 +33,7 @@ const lines: string[] = [];
 const capture = (...args: unknown[]): void => {
   // Drop the logger timestamp (frozen anyway) and the leading blank lines.
   const text = args.map(String).join(' ').replace(/^\n+/, '');
-  lines.push(text.replace(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} /, ''));
+  lines.push(text.replace(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}[+-]\d\d:\d\d /, ''));
 };
 vi.spyOn(console, 'log').mockImplementation(capture);
 vi.spyOn(console, 'warn').mockImplementation(capture);

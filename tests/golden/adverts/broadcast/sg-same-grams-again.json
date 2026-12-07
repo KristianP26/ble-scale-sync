@@ -16,7 +16,7 @@
       "decision": "complete",
       "reading": {
         "weight": 108.48,
-        "impedance": 0
+        "impedance": 529
       },
       "sink": "queued"
     },
@@ -41,7 +41,7 @@
       "decision": "complete",
       "reading": {
         "weight": 108.48,
-        "impedance": 0
+        "impedance": 529
       },
       "sink": "dedup"
     }
@@ -52,11 +52,11 @@
       "by": "advert",
       "reading": {
         "weight": 108.48,
-        "impedance": 0
+        "impedance": 529
       },
       "payload": {
         "weight": 108.48,
-        "impedance": 0,
+        "impedance": 529,
         "bmi": 32.39,
         "bodyFatPercent": 29.57,
         "waterPercent": 51.41,

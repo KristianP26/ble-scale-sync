@@ -5,7 +5,7 @@ description: Every BLE smart scale brand and model BLE Scale Sync reads, how to 
 
 # Supported scales
 
-BLE Scale Sync has **42 protocol adapters**, plus a catch-all for any scale that follows the Bluetooth weight-scale specification. Most adapters cover several rebrands.
+BLE Scale Sync has **43 protocol adapters**, plus a catch-all for any scale that follows the Bluetooth weight-scale specification. Most adapters cover several rebrands.
 
 Three scale families have their own guide:
 
@@ -29,7 +29,7 @@ _Weight only_ means the weight is read and body composition is estimated from BM
 | ---------------------------------------------------------------------- | ---------------- | ----- |
 | Xiaomi Mi Scale 2 (MIBCS / MIBFS / XMTZC05HM)                          | Yes              | No pairing needed; works on every transport |
 | Xiaomi Mi Smart Scale 2 (XMTZC04HM / MI SCALE2)                        | Weight only      | No pairing needed |
-| Silvergear Smart Scale 108, INSMART (`AAA006`), Foryond FG263LB (`AAA002`) | Weight only  | Broadcast only; the display unit does not matter |
+| Silvergear Smart Scale 108, INSMART (`AAA006`), Foryond FG263LB (`AAA002`) | Weight only  | Broadcast only; the impedance is exported, body fat is estimated from BMI; the display unit does not matter |
 | Grifema GA2001 / Senssun IF_B7                                         | Weight only      | Broadcast only; kg or lb display |
 | OKOK (Chipsea broadcast): nameless, Yoda0 / Yoda1, `ADV`               | Weight only      | Broadcast only; kg display only; a nameless unit needs `ble.scale_mac` on the default Linux transport |
 | Etekcity Fit 8S                                                        | Weight only      | Broadcast only; nameless, so it needs `ble.scale_mac` on the default Linux transport |
@@ -61,6 +61,7 @@ _Weight only_ means the weight is read and body composition is estimated from BM
 | Medisana BS430 / BS440 / BS444                                         | Yes              | Stored weigh-ins are exported from the second session on; see [Medisana](#medisana-bs430-bs440-bs444) |
 | Active Era BS-06 and other `AC 27` scales                              | Yes              | Detected by manufacturer id `0x27AC`; wake it before stepping on |
 | Senssun Fat                                                            | Yes              | Model A only |
+| Senssun IF_B2                                                          | Yes              | Experimental; see [Known limitations](#senssun-if-b2) |
 | MGB (Swan / Icomon / YG)                                               | Yes              |       |
 | Hutbit 218008 / WL292                                                  | Yes              | Also sold under stock `SWAN` branding |
 | Robi S9, Healthkeep S11 (`HEALTHKEEP-S11`)                             | Weight only      |       |
@@ -156,6 +157,8 @@ The advertisement carries no impedance, so body composition is estimated from BM
 
 The reading goes out about two seconds after the display settles, and at most 12 seconds after. Shifting your weight does not end the weigh-in.
 
+The impedance from the post-weigh-in frame is exported with the weight. Body fat is estimated from BMI, because the impedance does not fit our body fat equation. In socks, or when that frame never arrives, the reading has no impedance.
+
 ### Grifema GA2001 / Senssun IF_B7
 
 The weight is read in kg whether the display shows kg or lb. Other display units are ignored with a warning in the log.
@@ -197,6 +200,10 @@ Each connection sends the first user's profile to the scale. Its body fat is use
 ### Medisana BS430 / BS440 / BS444
 
 From the second session on, weigh-ins stored while the app was off go to [exporters that can record a past measurement](/exporters#historical-readings). A stored weigh-in older than the last one exported is skipped, which can happen with several people on the scale.
+
+### Senssun IF_B2 {#senssun-if-b2}
+
+Experimental. Once the weight settles, ble-scale-sync sends the scale the profile of the user that weight matches, or of the first user when it matches nobody. If the scale confirms the profile and the weigh-in goes to that user, its body fat is used and water, bone and muscle mass come from it. With several users the scale must also have confirmed that profile on the previous weigh-in, which needs [continuous mode](/guide/configuration#runtime). Otherwise BMI gives the estimate. A weigh-in without a body measurement, as in socks, goes out with the weight about nine seconds after the scale accepts the profile. If it does not work, open an issue with a `runtime.debug: true` log of one weigh-in, the scale model and the transport.
 
 ### Active Era BS-06 and other `AC 27` scales
 

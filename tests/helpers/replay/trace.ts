@@ -59,15 +59,21 @@ export const fromSnoop = (lines: readonly SnoopLine[]): TraceStep[] =>
 
 /**
  * The `Notification <uuid>: [..]` lines of a DEBUG log (shared.ts), timed from
- * the first one by the logger's millisecond timestamp. A frame the log cut at
- * 32 bytes is refused rather than replayed short.
+ * the first one by the logger's millisecond timestamp. The timestamp may carry
+ * a UTC offset (`+01:00`), which keeps lines apart across a DST fall-back; older
+ * logs have none and are read as UTC. A frame the log cut at 32 bytes is
+ * refused rather than replayed short.
  */
 export function fromDebugLog(text: string): TraceStep[] {
   const re =
-    /(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}) .*?Notification ([0-9a-f]+): \[([0-9a-f ]*)\]( \(\+\d+ bytes\))?/g;
-  const steps = [...text.matchAll(re)].map(([line, ts, uuid, bytes, cut]) => {
+    /(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3})([+-]\d\d:\d\d)? .*?Notification ([0-9a-f]+): \[([0-9a-f ]*)\]( \(\+\d+ bytes\))?/g;
+  const steps = [...text.matchAll(re)].map(([line, ts, offset, uuid, bytes, cut]) => {
     if (cut) throw new Error(`frame truncated in the log: ${line}`);
-    return { at: Date.parse(ts.replace(' ', 'T') + 'Z'), uuid, hex: bytes.replace(/ /g, '') };
+    return {
+      at: Date.parse(ts.replace(' ', 'T') + (offset ?? 'Z')),
+      uuid,
+      hex: bytes.replace(/ /g, ''),
+    };
   });
   return steps.map((s) => ({ atMs: s.at - steps[0].at, dir: 'rx', uuid: s.uuid, hex: s.hex }));
 }

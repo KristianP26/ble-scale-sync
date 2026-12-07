@@ -19,7 +19,7 @@ import {
 } from '../../src/scales/qn-scale/frames.js';
 import { qnAdvertTraits } from '../../src/scales/qn-scale/matching.js';
 import { ext20 } from '../../src/scales/qn-scale/dialects/ext20.js';
-import { splitB1 } from '../fixtures/qn/frames.js';
+import { katchRounding, splitB1 } from '../fixtures/qn/frames.js';
 import { INFO_530, session as session530 } from '../fixtures/qn/cs10k-530.js';
 import { FAKE_ADDRESS, freshAdapter, replaySession } from '../helpers/replay/session.js';
 import type { Trace } from '../helpers/replay/trace.js';
@@ -28,8 +28,10 @@ import { session as graceSession } from '../fixtures/qn/es26m-213-grace.js';
 import {
   COHERENT_501,
   BURSTS_501,
+  BURSTS_1201_501,
   FIRST_PARTS_501,
   LIVE_FINAL_1115_501,
+  LIVE_FINAL_1201_501,
   LIVE_FINAL_501,
   MIXED_501,
   PAIRS_501,
@@ -5811,6 +5813,10 @@ describe("20-byte dialect: the scale's own body composition (#331)", () => {
     }
   }
 
+  /** The relations of the record the parts join to. */
+  const checksOf = (parts: Buffer[]) =>
+    extendedResultChecks(decodeExtendedResult(joinExtendedResultParts(parts)!)!);
+
   const HANDSHAKE: Step[] = [
     { frame: INFO_CS10E_1104, advance: 300 },
     { frame: READY_CS10E_1104, advance: 300 },
@@ -6502,20 +6508,16 @@ describe("20-byte dialect: the scale's own body composition (#331)", () => {
        * only counts for the slot of the profile frame sent) and a real first part.
        */
       const SLOT_2 = { ...ALGO, qnUserSlot: 2 };
-      const realSteps = (p1: Buffer, live = true): Step[] => [
+      const realSteps = (p1: Buffer, live = true, liveFrame = LIVE_FINAL_501.frame): Step[] => [
         ...HANDSHAKE,
         { frame: VISIT_ACK_501.frame, advance: 100 },
-        ...(live ? [{ frame: LIVE_FINAL_501.frame, advance: 1000 }] : []),
+        ...(live ? [{ frame: liveFrame, advance: 1000 }] : []),
         { frame: p1 },
       ];
       const weightOf = (p1: Buffer): number => p1.readUInt16LE(5) / 100;
       /** The whole-cm height the BMI of the pairs implies, and a profile with a height. */
       const impliedCm = Math.round(
-        extendedResultChecks(
-          decodeExtendedResult(
-            joinExtendedResultParts([COHERENT_501.p1, COHERENT_501.p2, COHERENT_501.p3])!,
-          )!,
-        ).impliedHeightCm!,
+        checksOf([COHERENT_501.p1, COHERENT_501.p2, COHERENT_501.p3]).impliedHeightCm!,
       );
       const profileOf = (heightCm: number): UserProfile =>
         defaultProfile({ age: 30, height: heightCm, lastKnownWeight: 90 });
@@ -6650,6 +6652,26 @@ describe("20-byte dialect: the scale's own body composition (#331)", () => {
           "the scale's BMI does not fit the height sent to it; estimating instead (#331)",
         ]);
       });
+
+      // The whole triples of 2026-12-01 (captured): their lean + fat is off 100, and the
+      // pin must not read that as two weigh-ins mixed.
+      it.each(BURSTS_1201_501.map((b) => [b.at1, b] as const))(
+        'pins the scale composition of the triple of %s, not rejecting its BMR',
+        async (_at, b) => {
+          const cm = Math.round(checksOf([b.p1, b.p2, b.p3]).impliedHeightCm!);
+          const { adapter } = await weighIn(
+            SLOT_2,
+            realSteps(b.p1, true, LIVE_FINAL_1201_501.frame),
+            profileOf(cm),
+          );
+          const { infos, last } = await joinLines(adapter, b.p2, b.p3);
+          expect(infos.filter((l) => l.includes('do not belong to one weigh-in'))).toEqual([]);
+          expect(infos).toContain(
+            'QN: the scale sent its own body composition for this weigh-in (#331)',
+          );
+          expect(last).toHaveProperty('scaleComposition');
+        },
+      );
     });
   });
 
@@ -6667,15 +6689,12 @@ describe("20-byte dialect: the scale's own body composition (#331)", () => {
       }
     });
 
-    // The allowance follows the rounding of the inputs: the BMR to a whole kcal
-    // (0.5), the lean mass to 0.1 % (21.6 kcal per kg of lean mass, +-0.05 % of
-    // the weight) and the weight to 0.01 kg (+-0.005 kg of lean mass).
+    // The allowance follows the rounding of the inputs (katchRounding).
     it.each([30, 50, 78.5, 120, 200, 300])(
       'allows a BMR difference that covers the rounding of the inputs at %s kg',
       (weight) => {
-        for (const lean of [0.4, 0.6, 0.8, 0.95]) {
-          const rounding = 0.5 + 21.6 * weight * 0.0005 + 21.6 * lean * 0.005;
-          expect(joinedBmrToleranceKcal(weight)).toBeGreaterThan(rounding);
+        for (const fat of [60, 40, 20, 5]) {
+          expect(joinedBmrToleranceKcal(weight)).toBeGreaterThan(katchRounding(weight, fat));
         }
       },
     );
@@ -6698,9 +6717,6 @@ describe("20-byte dialect: the scale's own body composition (#331)", () => {
       expect(joinExtendedResultParts(splitB1(B1_CS10E_331, [40, 40, 35]))).toBeNull(); // long
       expect(joinExtendedResultParts([Buffer.alloc(0)])).toBeNull();
     });
-
-    const checksOf = (parts: Buffer[]) =>
-      extendedResultChecks(decodeExtendedResult(joinExtendedResultParts(parts)!)!);
 
     it('holds the relations of the scale record for a record joined from one weigh-in', () => {
       for (const parts of [SPLIT_CS10E, SPLIT_CS10E_1104]) {
@@ -6766,14 +6782,13 @@ describe("20-byte dialect: the scale's own body composition (#331)", () => {
           // BMI has 0.1 and bmiFine 0.01 resolution, and extendedResultChecks rounds the
           // difference to 0.01: one such step is all the two may differ by.
           expect(Math.abs(c.bmiVsBmiFine)).toBeLessThanOrEqual(0.01 + 1e-9);
-          // The Katch-McArdle difference may hold only the rounding of its inputs: the BMR
-          // is a whole kcal (0.5), the lean mass has 0.1 % (+-0.05 % of the weight, 21.6 kcal
-          // per kg) and the weight 0.01 kg (+-0.005 kg of the lean mass).
-          const lean = decodeExtendedResult(
+          // The Katch-McArdle difference may hold only the rounding of its inputs.
+          const fat = decodeExtendedResult(
             joinExtendedResultParts([COHERENT_501.p1, pair.p2, pair.p3])!,
-          )!.composition.lbm;
-          const rounding = 0.5 + 21.6 * sessionWeight * 0.0005 + 21.6 * (lean / 100) * 0.005;
-          expect(Math.abs(c.bmrVsKatchMcArdle)).toBeLessThanOrEqual(rounding);
+          )!.result.fatPercent;
+          expect(Math.abs(c.bmrVsKatchMcArdle)).toBeLessThanOrEqual(
+            katchRounding(sessionWeight, fat),
+          );
           expect(Math.abs(c.bmrVsKatchMcArdle)).toBeLessThanOrEqual(2);
           // The BMI fits a whole-cm height (hypothesis), not a fractional one.
           expect(Math.abs(c.impliedHeightCm! - Math.round(c.impliedHeightCm!))).toBeLessThan(0.1);
@@ -6796,6 +6811,25 @@ describe("20-byte dialect: the scale's own body composition (#331)", () => {
         expect(mixed.leanPlusFat).toBeCloseTo(100, 5);
         expect(Math.abs(mixed.bmiVsBmiFine)).toBeLessThanOrEqual(0.05);
       });
+
+      // The triples of 2026-12-01 (captured, the values match the vendor app): the
+      // scale rounds lean mass and body fat to 0.1 % each, so they do not sum to 100
+      // and the BMR follows the body fat, not the lbm field.
+      it.each(BURSTS_1201_501.map((b) => [b.at1, b] as const))(
+        'holds the BMR relation on the body fat in the triple of %s, where lean + fat is off 100',
+        (_at, b) => {
+          const parts = [b.p1, b.p2, b.p3];
+          const { weight, fatPercent } = decodeExtendedResult(
+            joinExtendedResultParts(parts)!,
+          )!.result;
+          const c = checksOf(parts);
+          expect(c.leanPlusFat).toBeCloseTo(100.1, 5);
+          expect(Math.abs(c.bmrVsKatchMcArdle)).toBeLessThanOrEqual(
+            katchRounding(weight, fatPercent),
+          );
+          expect(Math.abs(c.bmrVsKatchMcArdle)).toBeLessThanOrEqual(joinedBmrToleranceKcal(weight));
+        },
+      );
 
       it('shows every first part not at the weight of the 00:40 weigh-in (COHERENT_501) off against the pair of 00:39:28', () => {
         const off = FIRST_PARTS_501.map((f) => {

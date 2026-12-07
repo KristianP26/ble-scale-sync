@@ -37,9 +37,9 @@ const SETTLING_39_6 = 'a02c3a100da3';
 const SETTLING_107 = 'a02d02b60db2';
 /** Settled 5.610 kg. The scale displayed 5.6. */
 const SETTLED_5_6 = '202cb54a0db8';
-/** Post-weigh-in body frame from the 108.5 kg session (type 0x06). */
+/** Post-weigh-in body frame from the 108.5 kg session (type 0x06); its field is the 529 ohm impedance. */
 const BODY_108 = 'a2b1a0a206bb';
-/** Post-weigh-in body frame from the 5.6 kg session: an object, not a body. */
+/** Post-weigh-in body frame from the 5.6 kg session: an object, so its impedance field is 0. */
 const BODY_5_6 = 'a0a0a0a206a8';
 
 function advert(payloadHex = SETTLED_108, uuids: string[] = ['ffb0']): BleDeviceInfo {
@@ -261,7 +261,7 @@ describe('Silvergear108Adapter (#297)', () => {
         [9021, BODY_108],
       ]);
       expect(done).toHaveLength(1);
-      expect(done[0]).toMatchObject({ ms: 2997, reading: { weight: 108.48, impedance: 0 } });
+      expect(done[0]).toMatchObject({ ms: 2997, reading: { weight: 108.48, impedance: 529 } });
     });
 
     // 5.6 kg capture, timestamps from the first 'a02cb54a0db8'. The settled frame
@@ -288,7 +288,7 @@ describe('Silvergear108Adapter (#297)', () => {
         [8745, 'a2ada0a206f7'],
       ]);
       expect(done).toHaveLength(1);
-      expect(done[0]).toMatchObject({ ms: 2319, reading: { weight: 108.86, impedance: 0 } });
+      expect(done[0]).toMatchObject({ ms: 2319, reading: { weight: 108.86, impedance: 525 } });
     });
 
     it('hands the settled weight out as partial, repeat included, until the 0x06', () => {
@@ -345,7 +345,7 @@ describe('Silvergear108Adapter (#297)', () => {
       expect(at(600, SETTLING_107)).toEqual({ reading: null, complete: false });
       expect(at(900, SETTLED_108).complete).toBe(false);
       expect(at(1500, BODY_108)).toEqual({
-        reading: { weight: 108.48, impedance: 0 },
+        reading: { weight: 108.48, impedance: 529 },
         complete: true,
       });
     });
@@ -415,7 +415,7 @@ describe('Silvergear108Adapter (#297)', () => {
       });
       // Measured from the second weigh-in's own hold, which began at 6 s.
       expect(at(6000 + BODY_FRAME_WINDOW_MS, 'a2ada0a206f7')).toEqual({
-        reading: { weight: 108.86, impedance: 0 },
+        reading: { weight: 108.86, impedance: 525 },
         complete: true,
       });
     });
@@ -484,9 +484,9 @@ describe('Silvergear108Adapter (#297)', () => {
       expect(BODY_FRAME_WINDOW_MS).toBeLessThan(IMPEDANCE_GRACE_MS);
     });
 
-    it('never publishes the 0x06 field as impedance', () => {
+    it('publishes the 0x06 field as the impedance in ohm', () => {
       at(0, SETTLED_108);
-      expect(at(900, BODY_108).reading?.impedance).toBe(0);
+      expect(at(900, BODY_108).reading?.impedance).toBe(529);
     });
 
     it('logs the settled weight, and the 0x06 against the weigh-in it closed', () => {
@@ -504,7 +504,7 @@ describe('Silvergear108Adapter (#297)', () => {
           'holding for its post-weigh-in frame',
       );
       expect(lines).toContain(
-        `Silvergear body frame (undecoded): ${MAC_REVERSED}${BODY_108} field=529, ` +
+        `Silvergear body frame: ${MAC_REVERSED}${BODY_108} impedance=529 ohm, ` +
           '0.9 s after settling at 108.480 kg',
       );
     });
@@ -515,18 +515,62 @@ describe('Silvergear108Adapter (#297)', () => {
       for (let i = 0; i < 5; i++) at(i * 100, BODY_108);
       const lines = spy.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('body'));
       expect(lines).toEqual([
-        `Silvergear body frame (undecoded, no settled weight from this weigh-in): ` +
-          `${MAC_REVERSED}${BODY_108} field=529`,
+        `Silvergear body frame (impedance=529 ohm, no settled weight from this weigh-in): ` +
+          `${MAC_REVERSED}${BODY_108}`,
       ]);
     });
   });
 
   describe('body composition', () => {
-    it('estimates from BMI, since the advertisement carries no decoded impedance', () => {
+    it('estimates from BMI when the reading carries no impedance', () => {
       const profile = defaultProfile();
       expect(adapter.computeMetrics({ weight: 108.48, impedance: 0 }, profile)).toEqual(
         buildPayload(108.48, 0, {}, profile),
       );
+    });
+
+    it('publishes the impedance but keeps body fat on the BMI estimate', () => {
+      const profile = defaultProfile();
+      const withImp = adapter.computeMetrics({ weight: 108.48, impedance: 529 }, profile);
+      const without = adapter.computeMetrics({ weight: 108.48, impedance: 0 }, profile);
+      expect(withImp.impedance).toBe(529);
+      expect(withImp.bodyFatPercent).toEqual(without.bodyFatPercent);
+    });
+
+    it('falls back to the BMI estimate for an implausible impedance', () => {
+      const profile = defaultProfile();
+      const bad = adapter.computeMetrics({ weight: 108.48, impedance: 24415 }, profile);
+      expect(bad).toEqual(buildPayload(108.48, 24415, {}, profile));
+      expect(bad.bodyFatPercent).toEqual(
+        adapter.computeMetrics({ weight: 108.48, impedance: 0 }, profile).bodyFatPercent,
+      );
+    });
+  });
+
+  // The post-weigh-in 0x06 frame's d[0..1] field is the foot-to-foot impedance
+  // in ohm (529 on the 108.5 kg capture, 0 on the 5.6 kg object). It is published
+  // as decoded; the processor's shared guard zeroes a value outside the plausible
+  // band, and body fat stays on the BMI estimate either way.
+  describe('impedance from the post-weigh-in frame', () => {
+    function paired(bodyHex: string) {
+      let clock = 0;
+      const a = new Silvergear108Adapter(() => clock);
+      a.parseBroadcast(mfg(SETTLED_108));
+      clock = 1500;
+      return a.parseBroadcast(mfg(bodyHex));
+    }
+
+    it('publishes the field as impedance in ohm (529 on the 108.5 kg capture)', () => {
+      expect(paired(BODY_108)).toEqual({ weight: 108.48, impedance: 529 });
+    });
+
+    it('reports weight only when the field measures no impedance (object, 0 ohm)', () => {
+      expect(paired(BODY_5_6)).toEqual({ weight: 108.48, impedance: 0 });
+    });
+
+    it('publishes an out-of-band field as decoded; the processor guard handles it', () => {
+      // De-obfuscated d[0..1] = 0x5f5f = 24415 ohm, far above IMPEDANCE_MAX_OHM.
+      expect(paired('ffffa0a00604')).toEqual({ weight: 108.48, impedance: 24415 });
     });
   });
 });
@@ -555,7 +599,7 @@ describe('Silvergear108Adapter: Foryond FG263LB (AAA002)', () => {
   const AAA_SETTLING_68_75 = 'a02dac2e0db4';
   /** #74, the first settled frame: 68.750 kg, the reporter's "68.8kg". */
   const AAA_SETTLED_68_75 = '202dac2e0db4';
-  /** #89, the 0x06 frame, 1.569 s after #74. */
+  /** #89, the 0x06 frame, 1.569 s after #74; its impedance field is 537 ohm. */
   const AAA_BODY = 'a2b9a0a306a4';
   /** #607, settled 69.640 kg with the display in lb. */
   const AAA_SETTLED_LB = '202db0a80d92';
@@ -634,6 +678,8 @@ describe('Silvergear108Adapter: Foryond FG263LB (AAA002)', () => {
         return { ms, reading, complete: reading !== null && adapter.isComplete(reading) };
       })
       .filter((f) => f.complete);
-    expect(done).toEqual([{ ms: 1569, reading: { weight: 68.75, impedance: 0 }, complete: true }]);
+    expect(done).toEqual([
+      { ms: 1569, reading: { weight: 68.75, impedance: 537 }, complete: true },
+    ]);
   });
 });

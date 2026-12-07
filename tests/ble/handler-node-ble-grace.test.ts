@@ -527,7 +527,7 @@ describe('handler-node-ble broadcastScanNodeBle with the Silvergear 108 (#357)',
 
     device.helper.emit('PropertiesChanged', { ManufacturerData: BODY });
     const result = await promise;
-    expect(result.reading).toEqual({ weight: 108.48, impedance: 0 });
+    expect(result.reading).toEqual({ weight: 108.48, impedance: 529 });
   });
 
   it('resolves on the weight alone once the grace runs out without a 0x06', async () => {
