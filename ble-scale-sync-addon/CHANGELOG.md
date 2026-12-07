@@ -7,6 +7,30 @@
 The add-on version always matches the application version, so every entry below
 applies to this add-on.
 
+## [1.44.0](https://github.com/KristianP26/ble-scale-sync/compare/v1.43.0...v1.44.0) (2026-12-07)
+
+
+### Added
+
+* **scales:** add Senssun IF_B2 support ([#473](https://github.com/KristianP26/ble-scale-sync/issues/473)) ([621daff](https://github.com/KristianP26/ble-scale-sync/commit/621dafff6fa72db1b3096a4b4e4deb1a504739e3))
+* **scales:** decode the Silvergear 108 / FG263LB post-weigh-in impedance ([#563](https://github.com/KristianP26/ble-scale-sync/issues/563)) ([2181482](https://github.com/KristianP26/ble-scale-sync/commit/2181482fd7e5a44d098d4f8f1ca33b75c9b5d9fd)), closes [#357](https://github.com/KristianP26/ble-scale-sync/issues/357)
+
+
+### Fixed
+
+* **logger:** add the UTC offset to log timestamps ([5f95372](https://github.com/KristianP26/ble-scale-sync/commit/5f95372b2ac9117af23a92839eb60e80621598ad))
+* **logger:** print log timestamps in local time ([#561](https://github.com/KristianP26/ble-scale-sync/issues/561)) ([19b13cf](https://github.com/KristianP26/ble-scale-sync/commit/19b13cf46638d2945a2202d66acbfcec8dcef3b5))
+* **qn:** check the BMR of a joined 0xb1 against the scale's own body fat ([43fbd58](https://github.com/KristianP26/ble-scale-sync/commit/43fbd5823fb280c1f150ace27d0c56993032ac76))
+* **senssun:** drop the IF_B2 weight candidate when it settles before the connection is ready ([015da19](https://github.com/KristianP26/ble-scale-sync/commit/015da19e72ff575e2791595d0f73bd35e3dbd7fa))
+* **silvergear:** keep body fat on the BMI estimate, export the impedance only ([9fef370](https://github.com/KristianP26/ble-scale-sync/commit/9fef3709ca8ed6c79135bed05e1f8f15334e059a))
+
+
+### Docs
+
+* list the Silvergear 108 as weight only with the impedance exported ([20a40aa](https://github.com/KristianP26/ble-scale-sync/commit/20a40aaec1068fa45c23264facbbeebe6dad4954))
+* lowercase the Known limitations link of the Senssun IF_B2 row ([ac82f62](https://github.com/KristianP26/ble-scale-sync/commit/ac82f62d3cfa9de278a70f8ade632af0f21c4634))
+* note the Silvergear impedance is not verified on the INSMART ([71aaf1a](https://github.com/KristianP26/ble-scale-sync/commit/71aaf1ae62fc041fbeeb33fa009fae0f3e15bf50))
+
 ## [1.43.0](https://github.com/KristianP26/ble-scale-sync/compare/v1.42.0...v1.43.0) (2026-11-30)
 
 
