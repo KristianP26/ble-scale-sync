@@ -7,12 +7,7 @@ import type {
   ScaleReading,
   UserProfile,
 } from '../interfaces/scale-adapter.js';
-import {
-  buildPayload,
-  computeBiaFat,
-  IMPEDANCE_MIN_OHM,
-  IMPEDANCE_MAX_OHM,
-} from './body-comp-helpers.js';
+import { biaPayload } from './body-comp-helpers.js';
 import { bleLog, IMPEDANCE_GRACE_MS } from '../ble/types.js';
 import { UnitMap } from './device-state.js';
 import { uuidClaimHits, type MatchDescriptor } from './match-descriptor.js';
@@ -443,8 +438,8 @@ export class Silvergear108Adapter implements ScaleAdapterCore, BroadcastSource {
    *
    * `d[0..1]` is the foot-to-foot impedance in ohm (see FRAME_TYPE_BODY), so the
    * reading this completes carries it and the BIA path runs. An out-of-band value
-   * is still paired but the ohms are dropped to 0, reporting weight only, the
-   * same way the processor's shared guard would treat them.
+   * is published as decoded: the processor's shared guard zeroes and logs it
+   * before `computeMetrics`, which falls back to the BMI estimate.
    */
   private onBodyFrame(mac: string, manufacturerData: Buffer): ScaleReading | null {
     const t = this.now();
@@ -460,21 +455,14 @@ export class Silvergear108Adapter implements ScaleAdapterCore, BroadcastSource {
     if (current && state?.heldAt != null && t - state.heldAt <= BODY_FRAME_WINDOW_MS) {
       current.closed = true;
       state.heldAt = null;
-      const plausible = ohm >= IMPEDANCE_MIN_OHM && ohm <= IMPEDANCE_MAX_OHM;
       bleLog.debug(
         `Silvergear body frame: ${hex} impedance=${ohm} ohm, ` +
           `${((t - current.settledAt) / 1000).toFixed(1)} s after settling at ` +
           `${(current.grams / 1000).toFixed(3)} kg`,
       );
-      if (!plausible) {
-        bleLog.info(
-          `Silvergear: impedance ${ohm} ohm is outside the plausible ` +
-            `${IMPEDANCE_MIN_OHM} to ${IMPEDANCE_MAX_OHM} ohm range, reporting weight only`,
-        );
-      }
       const reading: ScaleReading = {
         weight: current.grams / 1000,
-        impedance: plausible ? ohm : 0,
+        impedance: ohm,
       };
       this.completeReadings.add(reading);
       return reading;
@@ -547,13 +535,9 @@ export class Silvergear108Adapter implements ScaleAdapterCore, BroadcastSource {
   }
 
   computeMetrics(reading: ScaleReading, profile: UserProfile): BodyComposition {
-    // The `0x06` frame's field is a foot-to-foot impedance, estimated to body fat
-    // the way every other impedance-only adapter does. An empty comp object makes
-    // buildPayload fall through to the BMI estimate, so the BIA fat is passed in
-    // explicitly. impedance 0 (a weight-only completion) passes no fat and falls
-    // back to that estimate.
-    const fat =
-      reading.impedance > 0 ? computeBiaFat(reading.weight, reading.impedance, profile) : undefined;
-    return buildPayload(reading.weight, reading.impedance, { fat }, profile);
+    // The `0x06` field is a foot-to-foot impedance, so the shared BIA path applies;
+    // impedance 0 (weight-only completion) or an implausible value falls back to
+    // the BMI estimate inside biaPayload.
+    return biaPayload(reading, profile);
   }
 }

@@ -537,6 +537,15 @@ describe('Silvergear108Adapter (#297)', () => {
       const without = adapter.computeMetrics({ weight: 108.48, impedance: 0 }, profile);
       expect(withImp.bodyFatPercent).not.toEqual(without.bodyFatPercent);
     });
+
+    it('falls back to the BMI estimate for an implausible impedance', () => {
+      const profile = defaultProfile();
+      const bad = adapter.computeMetrics({ weight: 108.48, impedance: 24415 }, profile);
+      expect(bad).toEqual(buildPayload(108.48, 24415, {}, profile));
+      expect(bad.bodyFatPercent).toEqual(
+        adapter.computeMetrics({ weight: 108.48, impedance: 0 }, profile).bodyFatPercent,
+      );
+    });
   });
 
   // The post-weigh-in 0x06 frame's d[0..1] field is the foot-to-foot impedance
@@ -560,9 +569,9 @@ describe('Silvergear108Adapter (#297)', () => {
       expect(paired(BODY_5_6)).toEqual({ weight: 108.48, impedance: 0 });
     });
 
-    it('drops an out-of-band field to 0 rather than exporting a bad impedance', () => {
+    it('publishes an out-of-band field as decoded; the processor guard handles it', () => {
       // De-obfuscated d[0..1] = 0x5f5f = 24415 ohm, far above IMPEDANCE_MAX_OHM.
-      expect(paired('ffffa0a00604')).toEqual({ weight: 108.48, impedance: 0 });
+      expect(paired('ffffa0a00604')).toEqual({ weight: 108.48, impedance: 24415 });
     });
   });
 });
