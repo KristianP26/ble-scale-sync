@@ -61,7 +61,7 @@ _Weight only_ means the weight is read and body composition is estimated from BM
 | Medisana BS430 / BS440 / BS444                                         | Yes              | Stored weigh-ins are exported from the second session on; see [Medisana](#medisana-bs430-bs440-bs444) |
 | Active Era BS-06 and other `AC 27` scales                              | Yes              | Detected by manufacturer id `0x27AC`; wake it before stepping on |
 | Senssun Fat                                                            | Yes              | Model A only |
-| Senssun IF_B2                                                          | Yes              | Experimental; see [Known Limitations](#senssun-if-b2) |
+| Senssun IF_B2                                                          | Yes              | Experimental; see [Known limitations](#senssun-if-b2) |
 | MGB (Swan / Icomon / YG)                                               | Yes              |       |
 | Hutbit 218008 / WL292                                                  | Yes              | Also sold under stock `SWAN` branding |
 | Robi S9, Healthkeep S11 (`HEALTHKEEP-S11`)                             | Weight only      |       |
