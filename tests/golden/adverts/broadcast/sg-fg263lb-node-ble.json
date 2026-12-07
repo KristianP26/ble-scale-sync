@@ -46,12 +46,12 @@
         "weight": 68.75,
         "impedance": 537,
         "bmi": 20.53,
-        "bodyFatPercent": 18.88,
-        "waterPercent": 59.22,
-        "boneMass": 2.34,
-        "muscleMass": 53.43,
-        "visceralFat": 8,
-        "physiqueRating": 5,
+        "bodyFatPercent": 15.33,
+        "waterPercent": 61.81,
+        "boneMass": 2.44,
+        "muscleMass": 55.76,
+        "visceralFat": 6,
+        "physiqueRating": 9,
         "bmr": 1686,
         "metabolicAge": 31
       }

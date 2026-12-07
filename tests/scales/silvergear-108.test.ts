@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { Silvergear108Adapter, BODY_FRAME_WINDOW_MS } from '../../src/scales/silvergear-108.js';
 import { adapters } from '../../src/scales/index.js';
 import { resolveAdapter } from '../../src/scales/resolve.js';
-import { buildPayload, computeBiaFat } from '../../src/scales/body-comp-helpers.js';
+import { buildPayload } from '../../src/scales/body-comp-helpers.js';
 import { defaultProfile } from '../helpers/scale-test-utils.js';
 import type { BleDeviceInfo } from '../../src/interfaces/scale-adapter.js';
 import { bleLog, IMPEDANCE_GRACE_MS } from '../../src/ble/types.js';
@@ -529,13 +529,12 @@ describe('Silvergear108Adapter (#297)', () => {
       );
     });
 
-    it('computes body fat from the impedance the 0x06 frame carried', () => {
+    it('publishes the impedance but keeps body fat on the BMI estimate', () => {
       const profile = defaultProfile();
       const withImp = adapter.computeMetrics({ weight: 108.48, impedance: 529 }, profile);
-      // The BIA fat, not the BMI estimate an impedance-less reading falls to.
-      expect(withImp.bodyFatPercent).toBeCloseTo(computeBiaFat(108.48, 529, profile), 2);
       const without = adapter.computeMetrics({ weight: 108.48, impedance: 0 }, profile);
-      expect(withImp.bodyFatPercent).not.toEqual(without.bodyFatPercent);
+      expect(withImp.impedance).toBe(529);
+      expect(withImp.bodyFatPercent).toEqual(without.bodyFatPercent);
     });
 
     it('falls back to the BMI estimate for an implausible impedance', () => {
@@ -550,8 +549,8 @@ describe('Silvergear108Adapter (#297)', () => {
 
   // The post-weigh-in 0x06 frame's d[0..1] field is the foot-to-foot impedance
   // in ohm (529 on the 108.5 kg capture, 0 on the 5.6 kg object). It is published
-  // so the BIA path runs; a value outside the shared plausible band is dropped to
-  // 0 (weight only), the same way the processor's guard would treat it.
+  // as decoded; the processor's shared guard zeroes a value outside the plausible
+  // band, and body fat stays on the BMI estimate either way.
   describe('impedance from the post-weigh-in frame', () => {
     function paired(bodyHex: string) {
       let clock = 0;

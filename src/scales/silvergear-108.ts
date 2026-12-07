@@ -7,7 +7,7 @@ import type {
   ScaleReading,
   UserProfile,
 } from '../interfaces/scale-adapter.js';
-import { biaPayload } from './body-comp-helpers.js';
+import { buildPayload } from './body-comp-helpers.js';
 import { bleLog, IMPEDANCE_GRACE_MS } from '../ble/types.js';
 import { UnitMap } from './device-state.js';
 import { uuidClaimHits, type MatchDescriptor } from './match-descriptor.js';
@@ -78,8 +78,9 @@ const FRAME_TYPE_WEIGHT = 0x0d;
  * (`ICBodyFatAlgorithms`, algorithm WLA03, from libICBodyFatAlgorithms.so) with
  * the user profile: fed these ohms it reproduces the Fitdays app's body-fat
  * figure to the decimal (12.7 % at 68.78 kg, 11.8 % at 66.69 kg). The adapter
- * pairs the frame with its weigh-in (see onBodyFrame) and publishes the ohms so
- * the BIA path runs; there is no `imp_precision` scaling on this field.
+ * pairs the frame with its weigh-in (see onBodyFrame) and publishes the ohms;
+ * there is no `imp_precision` scaling on this field. Body fat is still the BMI
+ * estimate, see computeMetrics.
  */
 const FRAME_TYPE_BODY = 0x06;
 
@@ -226,11 +227,10 @@ interface UnitState {
  * reporter's original BlueZ error came from, since BlueZ discards the Device1
  * object for a non-connectable peer the moment discovery stops.
  *
- * Body composition comes from the impedance the `0x06` frame carries (see
- * FRAME_TYPE_BODY): a reading completed by that frame publishes the ohms and the
- * BIA path runs over them. A weight-only completion (the transport's grace
- * fallback, or a weigh-in that ends before its `0x06`) has no impedance and
- * falls back to the BMI estimate.
+ * The impedance the `0x06` frame carries (see FRAME_TYPE_BODY) is published with
+ * the reading, but body fat stays on the BMI estimate (see computeMetrics). A
+ * weight-only completion (the transport's grace fallback, or a weigh-in that
+ * ends before its `0x06`) has no impedance at all.
  *
  * A settled weight is not complete on its own. The scale follows it with a
  * `0x06` frame about two seconds later, and a reading that resolved on the
@@ -437,9 +437,9 @@ export class Silvergear108Adapter implements ScaleAdapterCore, BroadcastSource {
    * own completes nothing.
    *
    * `d[0..1]` is the foot-to-foot impedance in ohm (see FRAME_TYPE_BODY), so the
-   * reading this completes carries it and the BIA path runs. An out-of-band value
-   * is published as decoded: the processor's shared guard zeroes and logs it
-   * before `computeMetrics`, which falls back to the BMI estimate.
+   * reading this completes carries it. An out-of-band value is published as
+   * decoded: the processor's shared guard zeroes and logs it before
+   * `computeMetrics`.
    */
   private onBodyFrame(mac: string, manufacturerData: Buffer): ScaleReading | null {
     const t = this.now();
@@ -535,9 +535,11 @@ export class Silvergear108Adapter implements ScaleAdapterCore, BroadcastSource {
   }
 
   computeMetrics(reading: ScaleReading, profile: UserProfile): BodyComposition {
-    // The `0x06` field is a foot-to-foot impedance, so the shared BIA path applies;
-    // impedance 0 (weight-only completion) or an implausible value falls back to
-    // the BMI estimate inside biaPayload.
-    return biaPayload(reading, profile);
+    // The impedance is exported, but body fat is deliberately not computed from it.
+    // The vendor app runs its own model on this field and our generic BIA equation
+    // does not match it: a 184 cm, 39 y male at 79.46 kg / 531 ohm gets 28.5 % from
+    // our equation against 16.9 % in the app (BMI estimate 20.9 %). An empty
+    // composition makes buildPayload estimate from BMI and still pass the ohms on.
+    return buildPayload(reading.weight, reading.impedance, {}, profile);
   }
 }
