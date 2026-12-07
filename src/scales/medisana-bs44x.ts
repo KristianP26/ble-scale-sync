@@ -19,6 +19,8 @@ import { HISTORY_WINDOW_MS } from '../interfaces/reading-time.js';
 const CHR_WEIGHT = uuid16(0x8a21);
 const CHR_FEATURE = uuid16(0x8a22);
 const CHR_WRITE = uuid16(0x8a81);
+// Indication channel openScale enables and ignores; see the binding below.
+const CHR_INDICATE = uuid16(0x8a82);
 
 /** First byte of a 0x8A21 weight frame and of a 0x8A22 composition frame (#511, BS440.py). */
 const WEIGHT_FRAME = 0x1d;
@@ -144,9 +146,12 @@ export class MedisanaBs44xAdapter
   readonly charNotifyUuid = CHR_WEIGHT;
   readonly charWriteUuid = CHR_WRITE;
   readonly characteristics: CharacteristicBinding[] = [
-    // Composition first, as openScale enables them.
+    // In openScale's order. openScale also enables 0x8A82 and ignores it; a BS444 in
+    // #562 sent nothing while it was off. Optional, because the #511 BS444 worked
+    // without it and a unit that lacks it must still be read.
     { uuid: CHR_FEATURE, type: 'notify' },
     { uuid: CHR_WEIGHT, type: 'notify' },
+    { uuid: CHR_INDICATE, type: 'notify', optional: true },
     { uuid: CHR_WRITE, type: 'write' },
   ];
   /**
@@ -204,6 +209,9 @@ export class MedisanaBs44xAdapter
       raw = data.readUInt32LE(1);
       half = { comp: this.parseComposition(data) };
     } else {
+      if (uuid === CHR_INDICATE) {
+        bleLog.debug(`Medisana: 0x8A82 frame (ignored): ${data.toString('hex')}`);
+      }
       return null;
     }
     if (this.s.settled.has(raw)) return null;

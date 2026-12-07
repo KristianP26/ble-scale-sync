@@ -674,6 +674,11 @@
         "type": "notify"
       },
       {
+        "uuid": "00008a8200001000800000805f9b34fb",
+        "type": "notify",
+        "optional": true
+      },
+      {
         "uuid": "00008a8100001000800000805f9b34fb",
         "type": "write"
       }
