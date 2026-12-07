@@ -29,7 +29,7 @@ _Weight only_ means the weight is read and body composition is estimated from BM
 | ---------------------------------------------------------------------- | ---------------- | ----- |
 | Xiaomi Mi Scale 2 (MIBCS / MIBFS / XMTZC05HM)                          | Yes              | No pairing needed; works on every transport |
 | Xiaomi Mi Smart Scale 2 (XMTZC04HM / MI SCALE2)                        | Weight only      | No pairing needed |
-| Silvergear Smart Scale 108, INSMART (`AAA006`), Foryond FG263LB (`AAA002`) | Weight only  | Broadcast only; the display unit does not matter |
+| Silvergear Smart Scale 108, INSMART (`AAA006`), Foryond FG263LB (`AAA002`) | Yes          | Broadcast only; body composition from the post-weigh-in frame's impedance; the display unit does not matter |
 | Grifema GA2001 / Senssun IF_B7                                         | Weight only      | Broadcast only; kg or lb display |
 | OKOK (Chipsea broadcast): nameless, Yoda0 / Yoda1, `ADV`               | Weight only      | Broadcast only; kg display only; a nameless unit needs `ble.scale_mac` on the default Linux transport |
 | Etekcity Fit 8S                                                        | Weight only      | Broadcast only; nameless, so it needs `ble.scale_mac` on the default Linux transport |
@@ -156,6 +156,8 @@ The advertisement carries no impedance, so body composition is estimated from BM
 ### Silvergear Smart Scale 108
 
 The reading goes out about two seconds after the display settles, and at most 12 seconds after. Shifting your weight does not end the weigh-in.
+
+Body composition comes from the impedance the post-weigh-in frame carries, so a barefoot weigh-in exports it as well as the weight. A reading taken through socks, or one whose post-weigh-in frame never arrives, is weight only.
 
 ### Grifema GA2001 / Senssun IF_B7
 

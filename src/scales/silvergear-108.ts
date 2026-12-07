@@ -7,7 +7,12 @@ import type {
   ScaleReading,
   UserProfile,
 } from '../interfaces/scale-adapter.js';
-import { buildPayload } from './body-comp-helpers.js';
+import {
+  buildPayload,
+  computeBiaFat,
+  IMPEDANCE_MIN_OHM,
+  IMPEDANCE_MAX_OHM,
+} from './body-comp-helpers.js';
 import { bleLog, IMPEDANCE_GRACE_MS } from '../ble/types.js';
 import { UnitMap } from './device-state.js';
 import { uuidClaimHits, type MatchDescriptor } from './match-descriptor.js';
@@ -38,7 +43,9 @@ const SVC_FFB0 = 'ffb0';
  *   d[0]      status flags. bit 7 set = settled reading, clear = still settling
  *   d[1..3]   weight in grams in the low 18 bits (WEIGHT_MASK); the top six
  *             bits of d[1] are a per-unit constant
- *   p[4]      frame type, IN CLEAR (not XOR-ed): 0x0D weight, 0x06 body data
+ *   p[4]      frame type, IN CLEAR (not XOR-ed): 0x0D weight, 0x06 body
+ *             impedance. The 0x06 frame reads d[0..1] as the impedance in ohm
+ *             rather than as a weight; see FRAME_TYPE_BODY.
  *   p[5]      checksum, IN CLEAR
  *
  * Decoded from two iOS PacketLogger captures with known outcomes, 108.5 kg and
@@ -68,11 +75,16 @@ const WEIGHT_MASK = 0x03ffff;
 const FRAME_TYPE_WEIGHT = 0x0d;
 
 /**
- * p[4]: the post-weigh-in frame. Its d[0..1] big-endian field reads 529 for the
- * 108.5 kg person and 0 for the 5.6 kg object, which is the right shape and
- * magnitude for a whole-body impedance in ohm. One sample is not a decode, so
- * it is logged and not published; a body-fat figure from the vendor app for the
- * same weigh-in is what would settle it.
+ * p[4]: the post-weigh-in frame. Its `d[0..1]` big-endian field is the
+ * foot-to-foot IMPEDANCE in ohm: 525 and 526 on two weigh-ins (68.78 kg and
+ * 66.69 kg), and 0 for a 5.6 kg object (no bare-foot contact).
+ *
+ * Confirmed against ground truth by emulating the vendor app's own model
+ * (`ICBodyFatAlgorithms`, algorithm WLA03, from libICBodyFatAlgorithms.so) with
+ * the user profile: fed these ohms it reproduces the Fitdays app's body-fat
+ * figure to the decimal (12.7 % at 68.78 kg, 11.8 % at 66.69 kg). The adapter
+ * pairs the frame with its weigh-in (see onBodyFrame) and publishes the ohms so
+ * the BIA path runs; there is no `imp_precision` scaling on this field.
  */
 const FRAME_TYPE_BODY = 0x06;
 
@@ -219,8 +231,11 @@ interface UnitState {
  * reporter's original BlueZ error came from, since BlueZ discards the Device1
  * object for a non-connectable peer the moment discovery stops.
  *
- * Weight only. The advertisement carries no impedance that has been decoded, so
- * body composition is estimated from BMI.
+ * Body composition comes from the impedance the `0x06` frame carries (see
+ * FRAME_TYPE_BODY): a reading completed by that frame publishes the ohms and the
+ * BIA path runs over them. A weight-only completion (the transport's grace
+ * fallback, or a weigh-in that ends before its `0x06`) has no impedance and
+ * falls back to the BMI estimate.
  *
  * A settled weight is not complete on its own. The scale follows it with a
  * `0x06` frame about two seconds later, and a reading that resolved on the
@@ -424,13 +439,17 @@ export class Silvergear108Adapter implements ScaleAdapterCore, BroadcastSource {
    * first advertisement a new session sees can be the LAST weigh-in's `0x06`.
    * Pairing that with a new weight is exactly the contamination that made the
    * field unusable as evidence (#372), so a frame with no open weigh-in of its
-   * own completes nothing. The field is logged, never published: see
-   * FRAME_TYPE_BODY.
+   * own completes nothing.
+   *
+   * `d[0..1]` is the foot-to-foot impedance in ohm (see FRAME_TYPE_BODY), so the
+   * reading this completes carries it and the BIA path runs. An out-of-band value
+   * is still paired but the ohms are dropped to 0, reporting weight only, the
+   * same way the processor's shared guard would treat them.
    */
   private onBodyFrame(mac: string, manufacturerData: Buffer): ScaleReading | null {
     const t = this.now();
     const p = manufacturerData.subarray(PAYLOAD_OFFSET);
-    const field = ((p[0] ^ OBFUSCATION_KEY) << 8) | (p[1] ^ OBFUSCATION_KEY);
+    const ohm = ((p[0] ^ OBFUSCATION_KEY) << 8) | (p[1] ^ OBFUSCATION_KEY);
     const hex = manufacturerData.toString('hex');
     const state = this.units.get(mac);
     const current = state?.weighIn;
@@ -441,12 +460,22 @@ export class Silvergear108Adapter implements ScaleAdapterCore, BroadcastSource {
     if (current && state?.heldAt != null && t - state.heldAt <= BODY_FRAME_WINDOW_MS) {
       current.closed = true;
       state.heldAt = null;
+      const plausible = ohm >= IMPEDANCE_MIN_OHM && ohm <= IMPEDANCE_MAX_OHM;
       bleLog.debug(
-        `Silvergear body frame (undecoded): ${hex} field=${field}, ` +
+        `Silvergear body frame: ${hex} impedance=${ohm} ohm, ` +
           `${((t - current.settledAt) / 1000).toFixed(1)} s after settling at ` +
           `${(current.grams / 1000).toFixed(3)} kg`,
       );
-      const reading: ScaleReading = { weight: current.grams / 1000, impedance: 0 };
+      if (!plausible) {
+        bleLog.info(
+          `Silvergear: impedance ${ohm} ohm is outside the plausible ` +
+            `${IMPEDANCE_MIN_OHM} to ${IMPEDANCE_MAX_OHM} ohm range, reporting weight only`,
+        );
+      }
+      const reading: ScaleReading = {
+        weight: current.grams / 1000,
+        impedance: plausible ? ohm : 0,
+      };
       this.completeReadings.add(reading);
       return reading;
     }
@@ -456,7 +485,7 @@ export class Silvergear108Adapter implements ScaleAdapterCore, BroadcastSource {
       const why = current
         ? `too late for the ${(current.grams / 1000).toFixed(3)} kg weigh-in`
         : 'no settled weight from this weigh-in';
-      bleLog.debug(`Silvergear body frame (undecoded, ${why}): ${hex} field=${field}`);
+      bleLog.debug(`Silvergear body frame (impedance=${ohm} ohm, ${why}): ${hex}`);
     }
     return null;
   }
@@ -518,6 +547,13 @@ export class Silvergear108Adapter implements ScaleAdapterCore, BroadcastSource {
   }
 
   computeMetrics(reading: ScaleReading, profile: UserProfile): BodyComposition {
-    return buildPayload(reading.weight, 0, {}, profile);
+    // The `0x06` frame's field is a foot-to-foot impedance, estimated to body fat
+    // the way every other impedance-only adapter does. An empty comp object makes
+    // buildPayload fall through to the BMI estimate, so the BIA fat is passed in
+    // explicitly. impedance 0 (a weight-only completion) passes no fat and falls
+    // back to that estimate.
+    const fat =
+      reading.impedance > 0 ? computeBiaFat(reading.weight, reading.impedance, profile) : undefined;
+    return buildPayload(reading.weight, reading.impedance, { fat }, profile);
   }
 }
