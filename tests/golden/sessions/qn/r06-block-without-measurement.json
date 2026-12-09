@@ -60,7 +60,7 @@
       },
       "valueType": 1,
       "measuredAfterVisit": false,
-      "answerAfterVisitMs": 170,
+      "answerAfterVisitMs": null,
       "a4PreludeSent": false
     }
   },

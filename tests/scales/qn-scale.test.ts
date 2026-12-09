@@ -5933,6 +5933,15 @@ describe("20-byte dialect: the scale's own body composition (#331)", () => {
     ]);
   });
 
+  // The time the timing checks count from is that of the acceptance for the
+  // profile frame's slot (#331, #501).
+  it('does not time an acceptance for another slot as the acceptance of the profile', async () => {
+    const other = await weighIn(ALGO, [...HANDSHAKE, { frame: ACCEPTED_SLOT2 }]);
+    expect(other.adapter.s.visitAcceptedAtMs).toBeNull();
+    const own = await weighIn(ALGO, [...HANDSHAKE, { frame: VISIT_OK_CS10E_1104 }]);
+    expect(own.adapter.s.visitAcceptedAtMs).not.toBeNull();
+  });
+
   // An acceptance names a slot; one for another slot than the profile
   // frame's is no acceptance of it, so the live frames after it do not count.
   it('does not count live frames after an acceptance for another slot', async () => {
