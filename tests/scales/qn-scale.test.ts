@@ -5844,6 +5844,10 @@ describe("20-byte dialect: the scale's own body composition (#331)", () => {
   const USED = "QN: using the scale's own body composition for this weigh-in (#331)";
   const rejected = (lines: string[]): string[] =>
     lines.filter((l) => l.startsWith(NOT_USED)).map((l) => l.slice(NOT_USED.length));
+  /** The rest of the line for a 0xB1 sooner than EXT20_RESULT_MIN_MS with no live frame (#501). */
+  const NO_LIVE_BEFORE =
+    'after it accepted the profile, with no live weight in between, so it most likely ' +
+    'measured before that; estimating instead (#331)';
 
   it("exports the scale's values with ble.qn_algorithm and an accepted profile", async () => {
     const { adapter, reading } = await weighIn(ALGO, ACCEPTED_THEN(B1_CS10E_331));
@@ -5898,6 +5902,77 @@ describe("20-byte dialect: the scale's own body composition (#331)", () => {
       { frame: B1_CS10E_331 },
     ]);
     expect(rejected(metrics(adapter, reading!).lines)).toEqual([
+      `the scale sent its result 1.0 s ${NO_LIVE_BEFORE}`,
+    ]);
+  });
+
+  // A CS10G woken by the person stepping on sends no live frame; its 0xB1
+  // comes about 13 s after the acceptance, the length of its BIA (#501).
+  /** Accepted, no live frame, the 0xB1 the given time after the acceptance. */
+  const NO_LIVE_THEN = (ms: number, first: Step[] = []): Step[] => [
+    ...HANDSHAKE,
+    ...first,
+    { frame: VISIT_OK_CS10E_1104, advance: ms },
+    { frame: B1_CS10E_331 },
+  ];
+
+  it('uses them without a live frame when the 0xB1 comes 8 s or more after the acceptance', async () => {
+    const { adapter, reading } = await weighIn(ALGO, NO_LIVE_THEN(8000));
+    expect(adapter.s.measuredAfterVisit).toBe(false);
+    expect(reading!.scaleComposition).toMatchObject({ resultAfterVisitMs: 8000 });
+    const { payload, lines } = metrics(adapter, reading!);
+    expect(lines).toContain(USED);
+    expect(payload.bodyFatPercent).toBe(R.fatPercent);
+  });
+
+  it('does not use them without a live frame when the 0xB1 comes sooner than 8 s', async () => {
+    const { adapter, reading } = await weighIn(ALGO, NO_LIVE_THEN(7999));
+    expect(rejected(metrics(adapter, reading!).lines)).toEqual([
+      `the scale sent its result 8.0 s ${NO_LIVE_BEFORE}`,
+    ]);
+  });
+
+  // The time counts from the acceptance of the profile frame's slot, not from
+  // one for another slot before it.
+  it('times the 0xB1 from the acceptance for the slot of the profile frame', async () => {
+    const { adapter, reading } = await weighIn(
+      ALGO,
+      NO_LIVE_THEN(1000, [{ frame: ACCEPTED_SLOT2, advance: 9000 }]),
+    );
+    expect(reading!.scaleComposition).toMatchObject({ resultAfterVisitMs: 1000 });
+    expect(rejected(metrics(adapter, reading!).lines)).toEqual([
+      `the scale sent its result 1.0 s ${NO_LIVE_BEFORE}`,
+    ]);
+  });
+
+  // The time only stands in for a live frame: one with another weight still
+  // says the 0xB1 is not of this weigh-in.
+  it('does not use them when a live frame of another weight came, however late the 0xB1', async () => {
+    const { adapter, reading } = await weighIn(ALGO, [
+      ...HANDSHAKE,
+      { frame: VISIT_OK_CS10E_1104, advance: 100 },
+      { frame: LIVE_CS10E_OTHER_WEIGHT, advance: 9000 },
+      { frame: B1_CS10E_331 },
+    ]);
+    expect(rejected(metrics(adapter, reading!).lines)).toEqual([
+      "the result's weight is not the one the scale streamed after it accepted the profile; " +
+        'estimating instead (#331)',
+    ]);
+  });
+
+  it.each([
+    ['NaN', Number.NaN],
+    ['Infinity', Number.POSITIVE_INFINITY],
+  ])('does not use a 20-byte pin without a live frame whose 0xB1 time is %s', async (_w, ms) => {
+    const { adapter, reading } = await weighIn(ALGO, NO_LIVE_THEN(8000));
+    reading!.scaleComposition!.resultAfterVisitMs = ms;
+    expect(metrics(adapter, reading!).lines).not.toContain(USED);
+  });
+
+  it('does not use a 20-byte pin without a live frame that has no time for its 0xB1', async () => {
+    const { adapter, reading } = await weighIn(ALGO, NO_LIVE_THEN(8000));
+    delete reading!.scaleComposition!.resultAfterVisitMs;
+    expect(rejected(metrics(adapter, reading!).lines)).toEqual([
       'the scale sent no live weight after it accepted the profile; estimating instead (#331)',
     ]);
   });
@@ -5929,7 +6004,7 @@ describe("20-byte dialect: the scale's own body composition (#331)", () => {
       { frame: B1_CS10E_331 },
     ]);
     expect(rejected(metrics(adapter, reading!).lines)).toEqual([
-      'the scale sent no live weight after it accepted the profile; estimating instead (#331)',
+      `the scale sent its result 1.1 s ${NO_LIVE_BEFORE}`,
     ]);
   });
 
@@ -6125,7 +6200,7 @@ describe("20-byte dialect: the scale's own body composition (#331)", () => {
       const earlyLast = early.adapter.parseNotification(P3);
       expect(early.adapter.s.measuredAfterVisit).toBe(true);
       expect(rejected(metrics(early.adapter, earlyLast!).lines)).toEqual([
-        'the scale sent no live weight after it accepted the profile; estimating instead (#331)',
+        `the scale sent its result 0.1 s ${NO_LIVE_BEFORE}`,
       ]);
 
       const late = await afterFirstPart();
@@ -6134,6 +6209,22 @@ describe("20-byte dialect: the scale's own body composition (#331)", () => {
       const lateLast = late.adapter.parseNotification(P3);
       expect(late.adapter.s.liveWeightAfterVisit).not.toBe(R.weight);
       expect(metrics(late.adapter, lateLast!).lines).toContain(USED);
+    });
+
+    // The time is that of the first part: parts that come after 8 s do not
+    // make a first part that came sooner count (#501).
+    it('times a split 0xB1 by its first part', async () => {
+      const { adapter } = await weighIn(ALGO, [
+        ...HANDSHAKE,
+        { frame: VISIT_OK_CS10E_1104, advance: 7999 },
+        { frame: P1, advance: 10 },
+        { frame: P2, advance: 10 },
+      ]);
+      const last = adapter.parseNotification(P3);
+      expect(last!.scaleComposition).toMatchObject({ resultAfterVisitMs: 7999 });
+      expect(rejected(metrics(adapter, last!).lines)).toEqual([
+        `the scale sent its result 8.0 s ${NO_LIVE_BEFORE}`,
+      ]);
     });
 
     // A record whose first part is from one weigh-in and the others from another
@@ -6634,7 +6725,7 @@ describe("20-byte dialect: the scale's own body composition (#331)", () => {
         );
         const { last } = await joinLines(adapter, COHERENT_501.p2, COHERENT_501.p3);
         expect(rejected(metrics(adapter, last!, profileOf(impliedCm)).lines)).toEqual([
-          'the scale sent no live weight after it accepted the profile; estimating instead (#331)',
+          `the scale sent its result 0.1 s ${NO_LIVE_BEFORE}`,
         ]);
       });
 

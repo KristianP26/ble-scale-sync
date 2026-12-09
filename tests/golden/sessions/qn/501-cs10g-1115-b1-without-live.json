@@ -79,6 +79,7 @@
       "valueType": 1,
       "measuredAfterVisit": false,
       "liveWeightAfterVisit": null,
+      "resultAfterVisitMs": 13023,
       "a4PreludeSent": false,
       "requiresAlgorithmOption": true,
       "exportsSkeletalMuscle": true
@@ -167,13 +168,14 @@
     "weight": 78.5,
     "impedance": 0,
     "bmi": 24.94,
-    "bodyFatPercent": 22.93,
-    "waterPercent": 56.26,
-    "boneMass": 2.54,
-    "muscleMass": 57.96,
-    "visceralFat": 11,
+    "bodyFatPercent": 20.3,
+    "waterPercent": 57.5,
+    "boneMass": 3.06,
+    "muscleMass": 59.42,
+    "visceralFat": 8,
     "physiqueRating": 5,
-    "bmr": 1698,
-    "metabolicAge": 45
+    "bmr": 1721,
+    "metabolicAge": 49,
+    "skeletalMusclePercent": 51.5
   }
 }

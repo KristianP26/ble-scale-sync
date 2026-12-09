@@ -176,7 +176,8 @@ export class QnSession {
    * (#331), so when that answer comes says whether it measured after the link
    * came up, even for a weight that settled before the scale accepted the
    * profile and was followed by no live frame. `visitAcceptedAtMs`: when the
-   * scale accepted the profile; `storedQuerySentAtMs`: when our 0x22 went out;
+   * scale accepted the profile frame's slot (also the start of the 20-byte
+   * dialect's result timing, ext20.ts, #501); `storedQuerySentAtMs`: when our 0x22 went out;
    * `queryAnswered`: the first answer (a 0x23, or the result block) has come;
    * `answerAfterVisitMs`: how long after the acceptance it came.
    */

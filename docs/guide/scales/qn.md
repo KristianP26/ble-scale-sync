@@ -130,7 +130,7 @@ With `qn_user_key` set, the start command and the anchor go out only after the s
 
 ### Scale body composition on the extended dialect {#scale-body-composition-on-the-extended-dialect}
 
-Experimental. Eight-electrode scales on this dialect, the Arboleaf CS10E and CS10G, compute body fat, water, muscle, bone, skeletal muscle, visceral fat, BMR and body age for the profile they were sent. With `qn_user_key` and [`qn_algorithm`](#algorithm-byte) set, these are exported, with body age as metabolic age, under the same two conditions as on the [19-byte dialect](#arboleaf-scales-19-byte-dialect), and only when the scale streamed a live weight after accepting the profile that matches the weight of the result.
+Experimental. Eight-electrode scales on this dialect, the Arboleaf CS10E and CS10G, compute body fat, water, muscle, bone, skeletal muscle, visceral fat, BMR and body age for the profile they were sent. With `qn_user_key` and [`qn_algorithm`](#algorithm-byte) set, these are exported, with body age as metabolic age, under the same two conditions as on the [19-byte dialect](#arboleaf-scales-19-byte-dialect), and only when the scale measured after accepting the profile: it streamed a live weight that matches the weight of the result, or, without a live weight, the result came at least 8 seconds after the scale accepted the profile. The 8 seconds is a margin, not a guarantee that the result is from this weigh-in.
 
 The Arboleaf CS10K is covered under [Arboleaf scales](#arboleaf-scales-19-byte-dialect).
 
@@ -144,7 +144,7 @@ ble:
 
 On the CS10E set `qn_algorithm: 7`. On the CS10G set `qn_algorithm: 4`, the byte its profile frame already carries, so the option only turns the scale's values on.
 
-The CS10G does not stream a live weight in every session, so a series of weigh-ins can alternate between the scale's values and the BMI estimate. With `estimate_body_composition: false` for the user, the weigh-ins without the scale's values export none instead. A CS10G user that is not in slot 1 of the vendor app also needs [`qn_user_slot`](#user-slot).
+A CS10G that you wake by stepping on it streams no live weight, and its result comes about 13 seconds after it accepts the profile. A result without a live weight that comes less than 8 seconds after the acceptance gets the BMI estimate, or no body composition with `estimate_body_composition: false` for the user. A CS10G user that is not in slot 1 of the vendor app also needs [`qn_user_slot`](#user-slot).
 
 These are the scale's own values and can differ from the vendor app. The skeletal muscle percentage is exported as the scale reports it, between 10 and 90 % only. Report on [#331](https://github.com/KristianP26/ble-scale-sync/issues/331) how they compare with the vendor app.
 

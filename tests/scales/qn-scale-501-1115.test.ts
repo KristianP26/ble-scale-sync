@@ -159,19 +159,26 @@ describe('the two CS10G sessions of 2026-11-15 through the session (#501, D103)'
     expect(result.payload!.boneMass).toBeCloseTo((C.bone * R.weight) / 100, 2);
   });
 
-  it('puts the 21:00 weigh-in together too, but has no live weight to judge it by', async () => {
-    const { result, info } = await run('501-cs10g-1115-b1-without-live');
-    const { result: R } = recordOf(1);
+  // The scale was woken by the person stepping on: no live frame on the link,
+  // the 0xB1 about 13 s after the acceptance, the length of its BIA (#501).
+  it("puts the 21:00 weigh-in together and exports the scale's own composition without a live frame", async () => {
+    const { result, debug, info } = await run('501-cs10g-1115-b1-without-live');
+    const { result: R, composition: C } = recordOf(1);
     expect(result.settled.by).toBe('reading');
     expect(result.reading).toMatchObject({ weight: R.weight, impedance: 0 });
-    expect(result.reading).toHaveProperty('scaleComposition');
-    expect(info).not.toContain(USED);
-    expect(info).toContain(
-      "QN: the scale's own body composition is not used for this weigh-in: the scale sent no " +
-        'live weight after it accepted the profile; estimating instead (#331)',
-    );
-    expect(result.payload!.bodyFatPercent).not.toBe(R.fatPercent);
-    expect(result.payload).not.toHaveProperty('skeletalMusclePercent');
+    const pin = result.reading!.scaleComposition!;
+    expect(pin.measuredAfterVisit).toBe(false);
+    expect(pin.resultAfterVisitMs).toBeGreaterThanOrEqual(12_000);
+    expect(debug.filter((l) => l.startsWith('QN: the 0xb1 came '))).toEqual([
+      `QN: the 0xb1 came ${(pin.resultAfterVisitMs! / 1000).toFixed(1)} s after the scale ` +
+        'accepted the profile (#501)',
+    ]);
+    expect(info).toContain(USED);
+    expect(result.payload).toMatchObject({
+      bodyFatPercent: R.fatPercent,
+      waterPercent: C.water,
+      skeletalMusclePercent: C.skeletalMuscle,
+    });
   });
 
   it('sends the same visit in both: user slot 2, key 1000, the algorithm option', async () => {
