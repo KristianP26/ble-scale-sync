@@ -45,6 +45,7 @@ import {
 } from '../../src/scales/qn-scale/constants.js';
 import { bleLog } from '../../src/ble/types.js';
 import { uuid16 } from '../../src/scales/body-comp-helpers.js';
+import type { ScaleCompositionPin } from '../../src/scales/qn-scale/own-composition.js';
 import type {
   AdapterRuntimeConfig,
   BleDeviceInfo,
@@ -5965,13 +5966,13 @@ describe("20-byte dialect: the scale's own body composition (#331)", () => {
     ['Infinity', Number.POSITIVE_INFINITY],
   ])('does not use a 20-byte pin without a live frame whose 0xB1 time is %s', async (_w, ms) => {
     const { adapter, reading } = await weighIn(ALGO, NO_LIVE_THEN(8000));
-    reading!.scaleComposition!.resultAfterVisitMs = ms;
+    (reading!.scaleComposition as ScaleCompositionPin).resultAfterVisitMs = ms;
     expect(metrics(adapter, reading!).lines).not.toContain(USED);
   });
 
   it('does not use a 20-byte pin without a live frame that has no time for its 0xB1', async () => {
     const { adapter, reading } = await weighIn(ALGO, NO_LIVE_THEN(8000));
-    delete reading!.scaleComposition!.resultAfterVisitMs;
+    delete (reading!.scaleComposition as ScaleCompositionPin).resultAfterVisitMs;
     expect(rejected(metrics(adapter, reading!).lines)).toEqual([
       'the scale sent no live weight after it accepted the profile; estimating instead (#331)',
     ]);

@@ -20,6 +20,7 @@ import {
 } from '../fixtures/qn/cs10g-501-1115.js';
 import { freshAdapter, replaySession } from '../helpers/replay/session.js';
 import type { Trace } from '../helpers/replay/trace.js';
+import type { ScaleCompositionPin } from '../../src/scales/qn-scale/own-composition.js';
 
 /**
  * #501: the two CS10G weigh-ins of the log of 2026-11-15 whose 0xB1 came whole
@@ -166,7 +167,7 @@ describe('the two CS10G sessions of 2026-11-15 through the session (#501, D103)'
     const { result: R, composition: C } = recordOf(1);
     expect(result.settled.by).toBe('reading');
     expect(result.reading).toMatchObject({ weight: R.weight, impedance: 0 });
-    const pin = result.reading!.scaleComposition!;
+    const pin = result.reading!.scaleComposition as ScaleCompositionPin;
     expect(pin.measuredAfterVisit).toBe(false);
     expect(pin.resultAfterVisitMs).toBeGreaterThanOrEqual(12_000);
     expect(debug.filter((l) => l.startsWith('QN: the 0xb1 came '))).toEqual([
