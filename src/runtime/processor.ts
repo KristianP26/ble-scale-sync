@@ -231,6 +231,9 @@ function queueFailedExports(
       timestamp: measuredAt.toISOString(),
       ...(context.userName ? { userName: context.userName } : {}),
       ...(context.userSlug ? { userSlug: context.userSlug } : {}),
+      // Kept with the entry so a redelivery estimates Garmin's skeletal muscle
+      // with the factor of the first attempt, not today's config (#568).
+      ...(context.isAthlete ? { isAthlete: true } : {}),
       queuedAt: new Date().toISOString(),
       attempts: 0,
       ...(detail.error ? { lastError: detail.error } : {}),
@@ -386,6 +389,7 @@ async function exportFrame(
     // each exporter, and each Garmin retry process, took its own `now`.
     timestamp: frame.measuredAt,
     ...(frame.historical ? { historical: true } : {}),
+    isAthlete: profile.isAthlete,
   };
 
   const label =
