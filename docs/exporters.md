@@ -49,6 +49,8 @@ global_exporters:
     password: '${GARMIN_PASSWORD}'
 ```
 
+Garmin Connect shows its muscle field as skeletal muscle mass, so Garmin gets skeletal muscle rather than the muscle mass the other exporters get: the scale's own skeletal muscle percentage of your weight when the scale reports one, otherwise 54 % of lean body mass (60 % with `is_athlete`). At 100 kg it is about 25 kg lower.
+
 ### Authentication {#garmin-authentication}
 
 Authenticate once; the tokens are cached and reused. The setup wizard does it for you. By hand:
