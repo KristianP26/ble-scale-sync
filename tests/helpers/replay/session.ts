@@ -151,7 +151,7 @@ export async function replaySession(
           const h = Buffer.from(data).toString('hex');
           r.writes.push({ seq: seq++, atMs: at(), uuid: short(uuid), hex: h, withResponse });
         },
-        read: async () => Buffer.alloc(0),
+        read: async () => Buffer.from(trace.reads?.[short(uuid)] ?? '', 'hex'),
       });
     }
     let onDisconnect = (): void => {};
