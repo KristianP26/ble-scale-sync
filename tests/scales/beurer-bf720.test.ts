@@ -431,6 +431,152 @@ describe('BeurerBf720Adapter', () => {
     });
   });
 
+  // #566: the BF500 has the user list on FFF1 and the activity level on FFF2
+  // (service 0xFFFF); its FFF3 is read-only. Characteristics come from the
+  // reporter's debug log; the stored values are made up.
+  describe('BF500 vendor layout (#566)', () => {
+    const CHR_FFF0 = uuid16(0xfff0);
+    const CHR_FFF1 = uuid16(0xfff1);
+    const CHR_FFF2 = uuid16(0xfff2);
+    const CHR_FFF3 = uuid16(0xfff3);
+    const CHR_FFF4 = uuid16(0xfff4);
+    const CHR_FFF5 = uuid16(0xfff5);
+    const CHR_FFF7 = uuid16(0xfff7);
+    const CHR_DOB = uuid16(0x2a85);
+    const CHR_GENDER = uuid16(0x2a8c);
+    const CHR_HEIGHT = uuid16(0x2a8e);
+    const CHR_DBINC = uuid16(0x2a99);
+
+    function bf500Ctx(over: Partial<ConnectionContext> = {}): ConnectionContext {
+      const stored: Record<string, Buffer> = {
+        [CHR_DOB]: Buffer.from('d0070101', 'hex'),
+        [CHR_GENDER]: Buffer.from('00', 'hex'),
+        [CHR_HEIGHT]: Buffer.from('b400', 'hex'),
+        [CHR_FFF2]: Buffer.from('03', 'hex'),
+        [CHR_FFF3]: Buffer.from('2041', 'hex'),
+      };
+      return makeCtx({
+        availableChars: new Set([
+          CHR_WEIGHT,
+          CHR_BODYCOMP,
+          CHR_UCP,
+          CHR_DOB,
+          CHR_GENDER,
+          CHR_HEIGHT,
+          CHR_DBINC,
+          CHR_FFF0,
+          CHR_FFF1,
+          CHR_FFF2,
+          CHR_FFF3,
+          CHR_FFF4,
+          CHR_FFF5,
+          CHR_FFF7,
+        ]),
+        read: vi.fn(async (uuid: string) => stored[uuid] ?? Buffer.alloc(0)),
+        ...over,
+      });
+    }
+
+    const flush = async (): Promise<void> => {
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+    };
+    const writes = (ctx: ConnectionContext) =>
+      (ctx.write as ReturnType<typeof vi.fn>).mock.calls.map((c) => [
+        c[0],
+        Buffer.from(c[1] as Buffer | number[]).toString('hex'),
+      ]);
+
+    it('subscribes to FFF1 and sends the user-list query there, not to FFF2', async () => {
+      const a = makeAdapter();
+      const ctx = bf500Ctx();
+      await a.onConnected(ctx);
+
+      expect(ctx.subscribe).toHaveBeenCalledWith(CHR_FFF1);
+      expect(writes(ctx).map((w) => w[0])).toEqual([CHR_TIME, CHR_FFF1, CHR_UCP]);
+      expect(writes(ctx)[1][1]).toBe('00');
+    });
+
+    it('skips the query when the FFF1 subscribe fails, and still sends consent', async () => {
+      const a = makeAdapter();
+      const ctx = bf500Ctx({ subscribe: vi.fn().mockRejectedValue(new Error('not supported')) });
+      await a.onConnected(ctx);
+
+      expect(writes(ctx).map((w) => w[0])).toEqual([CHR_TIME, CHR_UCP]);
+    });
+
+    it('reads and writes the activity level on FFF2 and leaves FFF3 alone', async () => {
+      const a = makeAdapter();
+      const ctx = bf500Ctx();
+      await a.onConnected(ctx);
+      (ctx.write as ReturnType<typeof vi.fn>).mockClear();
+
+      a.parseCharNotification(CHR_UCP, Buffer.from('200201', 'hex'));
+      await flush();
+
+      expect(writes(ctx)).toEqual([
+        [CHR_DOB, 'd0070101'],
+        [CHR_GENDER, '00'],
+        [CHR_HEIGHT, 'b400'],
+        [CHR_FFF2, '03'],
+        [CHR_DBINC, '01000000'],
+      ]);
+      expect(ctx.read).not.toHaveBeenCalledWith(CHR_FFF3);
+    });
+
+    it('keeps the BF500 layout for a commit still running when the next session starts', async () => {
+      const a = makeAdapter();
+      let release: () => void = () => {};
+      const gate = new Promise<void>((r) => (release = r));
+      const plain = bf500Ctx().read;
+      const ctx = bf500Ctx({
+        read: vi.fn(async (uuid: string) => {
+          if (uuid === CHR_DOB) await gate;
+          return plain(uuid);
+        }),
+      });
+      await a.onConnected(ctx);
+      (ctx.write as ReturnType<typeof vi.fn>).mockClear();
+
+      a.parseCharNotification(CHR_UCP, Buffer.from('200201', 'hex'));
+      await flush();
+      a.onSessionStart();
+      release();
+      await flush();
+
+      expect(writes(ctx).map((w) => w[0])).toContain(CHR_FFF2);
+      expect(writes(ctx).map((w) => w[0])).not.toContain(CHR_FFF3);
+    });
+
+    it('takes FFF1 notifications as the user list', async () => {
+      const debug = vi.spyOn(bleLog, 'debug').mockImplementation(() => {});
+      const a = makeAdapter();
+      await a.onConnected(bf500Ctx());
+      debug.mockClear();
+      a.parseCharNotification(CHR_FFF1, Buffer.from('01', 'hex'));
+      expect(debug).toHaveBeenCalledWith('Beurer BF720: end of user-slot list');
+      debug.mockRestore();
+    });
+
+    it('goes back to the FFF2/FFF3 layout for a scale without FFF7 on the same instance', async () => {
+      const a = makeAdapter();
+      await a.onConnected(bf500Ctx());
+
+      const stored: Record<string, Buffer> = { [CHR_FFF3]: Buffer.from('03', 'hex') };
+      const ctx = makeCtx({
+        availableChars: new Set([CHR_WEIGHT, CHR_BODYCOMP, CHR_UCP, CHR_FFF1, CHR_FFF2, CHR_FFF3]),
+        read: vi.fn(async (uuid: string) => stored[uuid] ?? Buffer.alloc(0)),
+      });
+      await a.onConnected(ctx);
+      expect(ctx.subscribe).not.toHaveBeenCalled();
+      expect(writes(ctx).map((w) => w[0])).toEqual([CHR_TIME, CHR_FFF2, CHR_UCP]);
+
+      (ctx.write as ReturnType<typeof vi.fn>).mockClear();
+      a.parseCharNotification(CHR_UCP, Buffer.from('200201', 'hex'));
+      await flush();
+      expect(writes(ctx)).toEqual([[CHR_FFF3, '03']]);
+    });
+  });
+
   // #229: the Beurer app queries the vendor user list before the consent write
   // and, once consent is accepted, reads the user data back, writes it
   // unchanged and bumps the database change increment. Only after that commit

@@ -31,8 +31,24 @@ const CHR_HEIGHT = uuid16(0x2a8e); // User Data Service 0x181C
 const CHR_VENDOR_USER_LIST = uuid16(0xfff2); // notify: one frame per user slot
 const CHR_VENDOR_ACTIVITY = uuid16(0xfff3); // read/write: activity level
 
+// The BF500 lays these out one characteristic lower, on service 0xFFFF (#566
+// log, openScale's BF500 profile): FFF1 (write, notify) is the user list and
+// FFF2 (read, write) the activity level, while its FFF3 is read-only and holds
+// the last raw weight. The old layout wrote the user-list query `00` into the
+// BF500's activity level on every connection.
+const CHR_BF500_USER_LIST = uuid16(0xfff1);
+const CHR_BF500_ACTIVITY = uuid16(0xfff2);
+// FFF7 tells the layouts apart: the #566 BF500 has it, the #229 BF788 does not,
+// and FFF1 alone cannot, since that BF788 has it too (without notify). A
+// heuristic from those two units, not a model id.
+const CHR_BF500_MARKER = uuid16(0xfff7);
+
+/** Which vendor characteristics carry the user list and the activity level. */
+type VendorLayout = 'bf500' | 'standard';
+
 interface ProfileField {
-  uuid: string;
+  /** The characteristic for the session's vendor layout. */
+  uuid(layout: VendorLayout): string;
   label: string;
   /** True when the value the scale returned is a real, usable value. */
   isSet(v: Buffer): boolean;
@@ -51,7 +67,7 @@ interface ProfileField {
  */
 const PROFILE_FIELDS: ProfileField[] = [
   {
-    uuid: CHR_DATE_OF_BIRTH,
+    uuid: () => CHR_DATE_OF_BIRTH,
     label: 'date of birth',
     // Erased flash reads back as 0xff, so 0xffff must not pass as a year.
     isSet: (v) => {
@@ -73,7 +89,7 @@ const PROFILE_FIELDS: ProfileField[] = [
     },
   },
   {
-    uuid: CHR_GENDER,
+    uuid: () => CHR_GENDER,
     label: 'gender',
     // Male is 0x00, so "non zero" would read a valid male profile as unset.
     // The cost is that a wiped scale returning 0x00 is indistinguishable from a
@@ -83,7 +99,7 @@ const PROFILE_FIELDS: ProfileField[] = [
     fromProfile: (p) => [p.gender === 'female' ? 1 : 0],
   },
   {
-    uuid: CHR_HEIGHT,
+    uuid: () => CHR_HEIGHT,
     label: 'height',
     // Bounded for the same reason as the birth year: 0xffff is erased flash,
     // not a 655 metre person.
@@ -98,7 +114,7 @@ const PROFILE_FIELDS: ProfileField[] = [
     },
   },
   {
-    uuid: CHR_VENDOR_ACTIVITY,
+    uuid: (layout) => (layout === 'bf500' ? CHR_BF500_ACTIVITY : CHR_VENDOR_ACTIVITY),
     label: 'activity level',
     isSet: (v) => v.length >= 1 && v[0] > 0 && v[0] < 0xff,
     // 0x03 is the value the reporter's own app had stored on this exact BF788
@@ -189,6 +205,8 @@ class Bf720Session {
   consentSent = false;
   /** Whether a reading was emitted this session (gates the session-end warning). */
   readingEmitted = false;
+  /** Vendor characteristic layout of the connected scale (FFF7 present: BF500). */
+  layout: VendorLayout = 'standard';
 }
 
 /**
@@ -376,6 +394,14 @@ export class BeurerBf720Adapter implements ScaleAdapterCore, GattWiring, MultiCh
     this.userIndex = userIndex;
     this.registerNewUser = ctx.scaleAuth?.registerNewUser === true;
     this.provision = ctx.scaleAuth?.provision === true;
+    // Set on every connection: the adapter instance outlives the session.
+    this.s.layout =
+      ctx.availableChars.has(CHR_BF500_MARKER) && ctx.availableChars.has(CHR_BF500_USER_LIST)
+        ? 'bf500'
+        : 'standard';
+    if (this.s.layout === 'bf500') {
+      bleLog.debug('Beurer BF720: BF500 vendor layout (FFF1 user list, FFF2 activity level)');
+    }
 
     await ctx.write(CHR_CURRENT_TIME, this.buildCurrentTime(), true);
 
@@ -383,7 +409,19 @@ export class BeurerBf720Adapter implements ScaleAdapterCore, GattWiring, MultiCh
     // the time write and the consent write, and the scale answers with one
     // frame per stored user (#229 capture). Purely informational for us, but it
     // keeps our sequence identical to the app's and names the slots in the log.
-    if (ctx.availableChars.has(CHR_VENDOR_USER_LIST)) {
+    if (this.s.layout === 'bf500') {
+      // FFF1 is not among the static bindings, which the other layout needs
+      // as they are. The query goes out only once the subscribe came back: on
+      // the BF500 a stray `00` must not land anywhere else. On the proxy
+      // transports a resolved subscribe does not prove the scale enabled the
+      // notification; the list is diagnostics only, so that is acceptable.
+      try {
+        await ctx.subscribe(CHR_BF500_USER_LIST);
+        await ctx.write(CHR_BF500_USER_LIST, [0x00], true);
+      } catch (err) {
+        bleLog.debug(`Beurer BF720: BF500 user-list query failed: ${String(err)}`);
+      }
+    } else if (ctx.availableChars.has(CHR_VENDOR_USER_LIST)) {
       try {
         await ctx.write(CHR_VENDOR_USER_LIST, [0x00], true);
       } catch (err) {
@@ -439,16 +477,20 @@ export class BeurerBf720Adapter implements ScaleAdapterCore, GattWiring, MultiCh
       // capture, and on a sibling model one locked-down or read-only
       // characteristic must not cost us the increment below, which is the step
       // the scale actually waits for.
+      // Taken before the first await: onSessionStart replaces the session
+      // state, and a commit still running must keep its own scale's layout.
+      const layout = this.s.layout;
       const values = new Map<string, Buffer | number[]>();
       let provisioned = 0;
       for (const field of PROFILE_FIELDS) {
-        if (!ctx.availableChars.has(field.uuid)) continue;
+        const uuid = field.uuid(layout);
+        if (!ctx.availableChars.has(uuid)) continue;
         if (session !== this.session) return;
         let stored: Buffer | null = null;
         try {
-          stored = await ctx.read(field.uuid);
+          stored = await ctx.read(uuid);
         } catch (err) {
-          bleLog.debug(`Beurer BF720: profile read ${field.uuid} rejected: ${String(err)}`);
+          bleLog.debug(`Beurer BF720: profile read ${uuid} rejected: ${String(err)}`);
           // Never write into a characteristic we were not allowed to read: an
           // unreadable field is not the same thing as an empty one.
           continue;
@@ -459,17 +501,17 @@ export class BeurerBf720Adapter implements ScaleAdapterCore, GattWiring, MultiCh
         // committed: the scale waits for the full sequence, and dropping a write
         // on an install that never opted in would be an undeclared change.
         if (stored.length > 0 && field.isSet(stored)) {
-          values.set(field.uuid, stored);
+          values.set(uuid, stored);
         } else if (this.provision) {
           const filled = field.fromProfile(ctx.profile);
-          values.set(field.uuid, filled);
+          values.set(uuid, filled);
           provisioned += 1;
           bleLog.info(
             `Beurer BF720: the scale has no stored ${field.label} for user ` +
               `${this.userIndex}; writing the value from config.yaml [${hex(filled)}]`,
           );
         } else {
-          values.set(field.uuid, stored);
+          values.set(uuid, stored);
           this.warnUnsetFieldOnce(field.label);
         }
       }
@@ -625,7 +667,8 @@ export class BeurerBf720Adapter implements ScaleAdapterCore, GattWiring, MultiCh
       this.handleUcpResponse(data);
       return null;
     }
-    if (charUuid === CHR_VENDOR_USER_LIST) {
+    const userList = this.s.layout === 'bf500' ? CHR_BF500_USER_LIST : CHR_VENDOR_USER_LIST;
+    if (charUuid === userList) {
       this.handleUserListFrame(data);
       return null;
     }
