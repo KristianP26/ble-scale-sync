@@ -991,11 +991,16 @@ describe('BeurerBf720Adapter', () => {
 
   describe('empty vendor user list (#229)', () => {
     const FFF2 = uuid16(0xfff2);
+    const UCP = uuid16(0x2a9f);
     const EMPTY = /no stored user profiles/;
+    // The #229 BF788 answered the consent (USER_NOT_AUTHORIZED) before its list.
+    const rejected = (a: BeurerBf720Adapter) =>
+      a.parseCharNotification(UCP, Buffer.from('200205', 'hex'));
 
     it('warns that the scale has no users when 0xFFF2 answers 02', () => {
       const warn = vi.spyOn(bleLog, 'warn').mockImplementation(() => {});
       const a = makeAdapter();
+      rejected(a);
       expect(a.parseCharNotification(FFF2, Buffer.from('02', 'hex'))).toBeNull();
       expect(warn.mock.calls.flat().join(' ')).toMatch(EMPTY);
       warn.mockRestore();
@@ -1004,6 +1009,7 @@ describe('BeurerBf720Adapter', () => {
     it('warns when the list terminates with 01 and no slot records', () => {
       const warn = vi.spyOn(bleLog, 'warn').mockImplementation(() => {});
       const a = makeAdapter();
+      rejected(a);
       a.parseCharNotification(FFF2, Buffer.from('01', 'hex'));
       expect(warn.mock.calls.flat().join(' ')).toMatch(EMPTY);
       warn.mockRestore();
@@ -1012,6 +1018,7 @@ describe('BeurerBf720Adapter', () => {
     it('stays quiet when a slot record was listed', () => {
       const warn = vi.spyOn(bleLog, 'warn').mockImplementation(() => {});
       const a = makeAdapter();
+      rejected(a);
       a.parseCharNotification(FFF2, Buffer.from('0001ffffffbf070808c00103', 'hex'));
       a.parseCharNotification(FFF2, Buffer.from('01', 'hex'));
       expect(warn.mock.calls.flat().join(' ')).not.toMatch(EMPTY);
@@ -1021,6 +1028,7 @@ describe('BeurerBf720Adapter', () => {
     it('does not report an empty user list for a truncated slot record', () => {
       const warn = vi.spyOn(bleLog, 'warn').mockImplementation(() => {});
       const a = makeAdapter();
+      rejected(a);
       expect(a.parseCharNotification(FFF2, Buffer.from('0001ff', 'hex'))).toBeNull();
       expect(warn.mock.calls.flat().join(' ')).not.toMatch(EMPTY);
       warn.mockRestore();
@@ -1029,6 +1037,7 @@ describe('BeurerBf720Adapter', () => {
     it('does not report an empty user list for a zero-length frame', () => {
       const warn = vi.spyOn(bleLog, 'warn').mockImplementation(() => {});
       const a = makeAdapter();
+      rejected(a);
       expect(a.parseCharNotification(FFF2, Buffer.alloc(0))).toBeNull();
       expect(warn.mock.calls.flat().join(' ')).not.toMatch(EMPTY);
       warn.mockRestore();
@@ -1053,10 +1062,31 @@ describe('BeurerBf720Adapter', () => {
     it('warns only once per session', () => {
       const warn = vi.spyOn(bleLog, 'warn').mockImplementation(() => {});
       const a = makeAdapter();
+      rejected(a);
       a.parseCharNotification(FFF2, Buffer.from('02', 'hex'));
       a.parseCharNotification(FFF2, Buffer.from('02', 'hex'));
       const hits = warn.mock.calls.filter((c) => String(c[0]).includes('no stored user')).length;
       expect(hits).toBe(1);
+      warn.mockRestore();
+    });
+
+    it('holds the advice while the consent is unanswered, and drops it once accepted', () => {
+      const warn = vi.spyOn(bleLog, 'warn').mockImplementation(() => {});
+      const a = makeAdapter();
+      a.parseCharNotification(FFF2, Buffer.from('01', 'hex'));
+      expect(warn.mock.calls.flat().join(' ')).not.toMatch(EMPTY);
+      a.parseCharNotification(UCP, Buffer.from('200201', 'hex'));
+      a.onSessionEnd();
+      expect(warn.mock.calls.flat().join(' ')).not.toMatch(EMPTY);
+      warn.mockRestore();
+    });
+
+    it('gives the advice at the end of a session whose consent was never answered', () => {
+      const warn = vi.spyOn(bleLog, 'warn').mockImplementation(() => {});
+      const a = makeAdapter();
+      a.parseCharNotification(FFF2, Buffer.from('01', 'hex'));
+      a.onSessionEnd();
+      expect(warn.mock.calls.flat().join(' ')).toMatch(EMPTY);
       warn.mockRestore();
     });
   });

@@ -617,8 +617,13 @@ export class BeurerBf720Adapter implements ScaleAdapterCore, GattWiring, MultiCh
    * the scale was previously paired with can be correct, and the bare
    * USER_NOT_AUTHORIZED warning sends people hunting for the right PIN.
    */
-  private reportEmptyUserList(): void {
+  private reportEmptyUserList(sessionEnd = false): void {
     if (this.s.emptyListReported || !this.s.userListAnswered || this.s.userSlotsSeen > 0) return;
+    // The list can answer before the consent does (the BF500 is asked right
+    // after its FFF1 subscribe). Until the consent is answered it is not known
+    // whether the code works, so the advice waits for that answer, or for the
+    // end of a session in which the consent was never answered.
+    if (!this.s.consentAnswered && !sessionEnd) return;
     // A scale that accepted the consent code is working. Telling that user to
     // switch to beurer_pin 0 would break a setup that reads fine today.
     //
@@ -787,6 +792,7 @@ export class BeurerBf720Adapter implements ScaleAdapterCore, GattWiring, MultiCh
     // Only when nothing was emitted at all. cachedComp is reset by every zeroed
     // composition stub, so testing it alone would fire on a successful session
     // that happened to end with a stub.
+    this.reportEmptyUserList(true);
     if (!this.s.readingEmitted && this.s.cachedWeight > 0) {
       bleLog.warn(
         `Beurer BF720: the session ended with a weight (${this.s.cachedWeight.toFixed(2)} kg) ` +
