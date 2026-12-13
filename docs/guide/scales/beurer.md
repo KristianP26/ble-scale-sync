@@ -91,7 +91,7 @@ users:
     beurer_provision: true # write this profile back into the scale
 ```
 
-Provisioning fills only fields the scale reports as empty. To change a record the scale already holds, reset the scale.
+Provisioning fills only fields the scale reports as empty. To change a record the scale already holds, reset the scale, or [register a new user](#register-a-new-user) with provisioning on.
 
 ### Register a new user
 
@@ -101,7 +101,7 @@ On a BF915, create the profile in the scale's menu first (**SET**, `U:1` to `U:8
 
 On other models:
 
-1. Set `beurer_pin` to the code you want and `beurer_register_new_user: true`.
+1. Set `beurer_pin` to the code you want, `beurer_register_new_user: true` and `beurer_provision: true`. A new slot can start with defaults that look like a real profile; with provisioning on, the profile from `config.yaml` replaces them.
 2. Weigh in. The log names the slot: `Beurer BF720: registered a new user at index 4.`
 3. Set `beurer_user_index` to that index and `beurer_register_new_user` back to `false`, or the next run registers another one.
 

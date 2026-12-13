@@ -68,36 +68,8 @@
     {
       "seq": 8,
       "atMs": 500,
-      "uuid": "2a85",
-      "hex": "cc070101",
-      "withResponse": true
-    },
-    {
-      "seq": 9,
-      "atMs": 500,
-      "uuid": "2a8c",
-      "hex": "00",
-      "withResponse": true
-    },
-    {
-      "seq": 10,
-      "atMs": 500,
-      "uuid": "2a8e",
-      "hex": "b700",
-      "withResponse": true
-    },
-    {
-      "seq": 11,
-      "atMs": 500,
-      "uuid": "fff3",
-      "hex": "03",
-      "withResponse": true
-    },
-    {
-      "seq": 12,
-      "atMs": 500,
-      "uuid": "2a99",
-      "hex": "01000000",
+      "uuid": "2a9f",
+      "hex": "0204d204",
       "withResponse": true
     }
   ],

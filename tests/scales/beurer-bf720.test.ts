@@ -1191,6 +1191,157 @@ describe('BeurerBf720Adapter', () => {
       }
     });
 
+    // #566: a slot the scale just created can hold defaults that look like a
+    // real profile (made-up values below). Writing into it needs a consent for
+    // it (PR #482, BF500), and provisioning then writes every field from config.
+    describe('a slot registered in this session (#566)', () => {
+      const DEFAULTS: Record<string, Buffer> = {
+        [DOB]: Buffer.from('d0070101', 'hex'),
+        [GENDER]: Buffer.from('01', 'hex'),
+        [HEIGHT]: Buffer.from('a000', 'hex'),
+        [FFF3]: Buffer.from('03', 'hex'),
+      };
+      const profile = {
+        ...defaultProfile(),
+        gender: 'male' as const,
+        height: 181,
+        birthDate: '1979-03-11',
+      };
+
+      function registering(provision: boolean, registerNewUser = true): ConnectionContext {
+        const ctx = ctxWith(DEFAULTS, { profile });
+        (ctx as unknown as { scaleAuth: Record<string, unknown> }).scaleAuth = {
+          pin: 3752,
+          userIndex: 1,
+          registerNewUser,
+          provision,
+        };
+        return ctx;
+      }
+      const hexWrites = (ctx: ConnectionContext) =>
+        (ctx.write as ReturnType<typeof vi.fn>).mock.calls.map((c) => [
+          c[0],
+          Buffer.from(c[1] as Buffer | number[]).toString('hex'),
+        ]);
+
+      it('consents to the assigned slot, then writes the profile from config', async () => {
+        const a = makeAdapter();
+        const ctx = registering(true);
+        await a.onConnected(ctx);
+        await settle();
+        (ctx.write as ReturnType<typeof vi.fn>).mockClear();
+
+        a.parseCharNotification(UCP, Buffer.from('20010104', 'hex'));
+        await settle();
+        // Consent `02 <index> <code LE>` for slot 4, and nothing written before its answer.
+        expect(hexWrites(ctx)).toEqual([[UCP, '0204a80e']]);
+
+        a.parseCharNotification(UCP, Buffer.from('200201', 'hex'));
+        await settle();
+        expect(hexWrites(ctx).slice(1)).toEqual([
+          [DOB, 'bb07030b'],
+          [GENDER, '00'],
+          [HEIGHT, 'b500'],
+          [FFF3, '03'],
+          [DBINC, '01000000'],
+        ]);
+      });
+
+      it('consents to the new slot when its answer comes before the write resolves', async () => {
+        const a = makeAdapter();
+        const ctx = registering(true);
+        (ctx.write as ReturnType<typeof vi.fn>).mockImplementation(
+          async (uuid: string, data: number[]) => {
+            if (uuid === UCP && data[0] === 0x01) {
+              a.parseCharNotification(UCP, Buffer.from('20010104', 'hex'));
+            }
+          },
+        );
+        await a.onConnected(ctx);
+        await settle();
+        expect(hexWrites(ctx)).toContainEqual([UCP, '0204a80e']);
+      });
+
+      it('warns when the consent to the new slot is never answered', async () => {
+        const warn = vi.spyOn(bleLog, 'warn').mockImplementation(() => {});
+        const a = makeAdapter();
+        const ctx = registering(true);
+        await a.onConnected(ctx);
+        a.parseCharNotification(UCP, Buffer.from('20010104', 'hex'));
+        await settle();
+        a.onSessionEnd();
+        expect(warn.mock.calls.flat().join(' ')).toContain('never answered the consent');
+        warn.mockRestore();
+      });
+
+      it('drops the empty user-list advice once a slot was registered', async () => {
+        const warn = vi.spyOn(bleLog, 'warn').mockImplementation(() => {});
+        const a = makeAdapter();
+        const ctx = registering(true);
+        await a.onConnected(ctx);
+        a.parseCharNotification(FFF2, Buffer.from('01', 'hex'));
+        a.parseCharNotification(UCP, Buffer.from('20010104', 'hex'));
+        await settle();
+        a.onSessionEnd();
+        expect(warn.mock.calls.flat().join(' ')).not.toMatch(/no stored user profiles/);
+        warn.mockRestore();
+      });
+
+      it('keeps the defaults without beurer_provision', async () => {
+        const a = makeAdapter();
+        const ctx = registering(false);
+        await a.onConnected(ctx);
+        a.parseCharNotification(UCP, Buffer.from('20010104', 'hex'));
+        a.parseCharNotification(UCP, Buffer.from('200201', 'hex'));
+        await settle();
+        expect(hexWrites(ctx)).toContainEqual([DOB, 'd0070101']);
+        expect(hexWrites(ctx)).toContainEqual([GENDER, '01']);
+      });
+
+      it('fills only empty fields when the answer names no slot', async () => {
+        const a = makeAdapter();
+        const ctx = registering(true);
+        await a.onConnected(ctx);
+        a.parseCharNotification(UCP, Buffer.from('200101', 'hex'));
+        await settle();
+        expect(hexWrites(ctx).filter((w) => w[0] === UCP && w[1].startsWith('02'))).toEqual([]);
+        expect(hexWrites(ctx)).toContainEqual([DOB, 'd0070101']);
+      });
+
+      it('ignores a registration answer this session did not ask for', async () => {
+        const a = makeAdapter();
+        const ctx = registering(true, false);
+        await a.onConnected(ctx);
+        a.parseCharNotification(UCP, Buffer.from('20010101', 'hex'));
+        a.parseCharNotification(UCP, Buffer.from('200201', 'hex'));
+        await settle();
+        expect(hexWrites(ctx)).toContainEqual([DOB, 'd0070101']);
+        expect(hexWrites(ctx)).toContainEqual([HEIGHT, 'a000']);
+      });
+
+      it('keeps the populated profile on the next connection to that slot', async () => {
+        const a = makeAdapter();
+        const first = registering(true);
+        await a.onConnected(first);
+        a.parseCharNotification(UCP, Buffer.from('20010104', 'hex'));
+        a.parseCharNotification(UCP, Buffer.from('200201', 'hex'));
+        await settle();
+
+        const next = ctxWith(DEFAULTS, { profile, provision: true });
+        (next as unknown as { scaleAuth: Record<string, unknown> }).scaleAuth = {
+          pin: 3752,
+          userIndex: 4,
+          provision: true,
+        };
+        a.onSessionStart();
+        await a.onConnected(next);
+        a.parseCharNotification(UCP, Buffer.from('200201', 'hex'));
+        await settle();
+        expect(hexWrites(next)).toContainEqual([DOB, 'd0070101']);
+        expect(hexWrites(next)).toContainEqual([GENDER, '01']);
+      });
+    });
+
     // Silence after the consent write is the failure mode behind #83, #290 and
     // #335: the scale rejects nothing and reports nothing, so the session ends
     // as a bare "disconnected before reading completed" and never implicates
