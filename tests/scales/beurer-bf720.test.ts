@@ -431,6 +431,152 @@ describe('BeurerBf720Adapter', () => {
     });
   });
 
+  // #566: the BF500 has the user list on FFF1 and the activity level on FFF2
+  // (service 0xFFFF); its FFF3 is read-only. Characteristics come from the
+  // reporter's debug log; the stored values are made up.
+  describe('BF500 vendor layout (#566)', () => {
+    const CHR_FFF0 = uuid16(0xfff0);
+    const CHR_FFF1 = uuid16(0xfff1);
+    const CHR_FFF2 = uuid16(0xfff2);
+    const CHR_FFF3 = uuid16(0xfff3);
+    const CHR_FFF4 = uuid16(0xfff4);
+    const CHR_FFF5 = uuid16(0xfff5);
+    const CHR_FFF7 = uuid16(0xfff7);
+    const CHR_DOB = uuid16(0x2a85);
+    const CHR_GENDER = uuid16(0x2a8c);
+    const CHR_HEIGHT = uuid16(0x2a8e);
+    const CHR_DBINC = uuid16(0x2a99);
+
+    function bf500Ctx(over: Partial<ConnectionContext> = {}): ConnectionContext {
+      const stored: Record<string, Buffer> = {
+        [CHR_DOB]: Buffer.from('d0070101', 'hex'),
+        [CHR_GENDER]: Buffer.from('00', 'hex'),
+        [CHR_HEIGHT]: Buffer.from('b400', 'hex'),
+        [CHR_FFF2]: Buffer.from('03', 'hex'),
+        [CHR_FFF3]: Buffer.from('2041', 'hex'),
+      };
+      return makeCtx({
+        availableChars: new Set([
+          CHR_WEIGHT,
+          CHR_BODYCOMP,
+          CHR_UCP,
+          CHR_DOB,
+          CHR_GENDER,
+          CHR_HEIGHT,
+          CHR_DBINC,
+          CHR_FFF0,
+          CHR_FFF1,
+          CHR_FFF2,
+          CHR_FFF3,
+          CHR_FFF4,
+          CHR_FFF5,
+          CHR_FFF7,
+        ]),
+        read: vi.fn(async (uuid: string) => stored[uuid] ?? Buffer.alloc(0)),
+        ...over,
+      });
+    }
+
+    const flush = async (): Promise<void> => {
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+    };
+    const writes = (ctx: ConnectionContext) =>
+      (ctx.write as ReturnType<typeof vi.fn>).mock.calls.map((c) => [
+        c[0],
+        Buffer.from(c[1] as Buffer | number[]).toString('hex'),
+      ]);
+
+    it('subscribes to FFF1 and sends the user-list query there, not to FFF2', async () => {
+      const a = makeAdapter();
+      const ctx = bf500Ctx();
+      await a.onConnected(ctx);
+
+      expect(ctx.subscribe).toHaveBeenCalledWith(CHR_FFF1);
+      expect(writes(ctx).map((w) => w[0])).toEqual([CHR_TIME, CHR_FFF1, CHR_UCP]);
+      expect(writes(ctx)[1][1]).toBe('00');
+    });
+
+    it('skips the query when the FFF1 subscribe fails, and still sends consent', async () => {
+      const a = makeAdapter();
+      const ctx = bf500Ctx({ subscribe: vi.fn().mockRejectedValue(new Error('not supported')) });
+      await a.onConnected(ctx);
+
+      expect(writes(ctx).map((w) => w[0])).toEqual([CHR_TIME, CHR_UCP]);
+    });
+
+    it('reads and writes the activity level on FFF2 and leaves FFF3 alone', async () => {
+      const a = makeAdapter();
+      const ctx = bf500Ctx();
+      await a.onConnected(ctx);
+      (ctx.write as ReturnType<typeof vi.fn>).mockClear();
+
+      a.parseCharNotification(CHR_UCP, Buffer.from('200201', 'hex'));
+      await flush();
+
+      expect(writes(ctx)).toEqual([
+        [CHR_DOB, 'd0070101'],
+        [CHR_GENDER, '00'],
+        [CHR_HEIGHT, 'b400'],
+        [CHR_FFF2, '03'],
+        [CHR_DBINC, '01000000'],
+      ]);
+      expect(ctx.read).not.toHaveBeenCalledWith(CHR_FFF3);
+    });
+
+    it('keeps the BF500 layout for a commit still running when the next session starts', async () => {
+      const a = makeAdapter();
+      let release: () => void = () => {};
+      const gate = new Promise<void>((r) => (release = r));
+      const plain = bf500Ctx().read;
+      const ctx = bf500Ctx({
+        read: vi.fn(async (uuid: string) => {
+          if (uuid === CHR_DOB) await gate;
+          return plain(uuid);
+        }),
+      });
+      await a.onConnected(ctx);
+      (ctx.write as ReturnType<typeof vi.fn>).mockClear();
+
+      a.parseCharNotification(CHR_UCP, Buffer.from('200201', 'hex'));
+      await flush();
+      a.onSessionStart();
+      release();
+      await flush();
+
+      expect(writes(ctx).map((w) => w[0])).toContain(CHR_FFF2);
+      expect(writes(ctx).map((w) => w[0])).not.toContain(CHR_FFF3);
+    });
+
+    it('takes FFF1 notifications as the user list', async () => {
+      const debug = vi.spyOn(bleLog, 'debug').mockImplementation(() => {});
+      const a = makeAdapter();
+      await a.onConnected(bf500Ctx());
+      debug.mockClear();
+      a.parseCharNotification(CHR_FFF1, Buffer.from('01', 'hex'));
+      expect(debug).toHaveBeenCalledWith('Beurer BF720: end of user-slot list');
+      debug.mockRestore();
+    });
+
+    it('goes back to the FFF2/FFF3 layout for a scale without FFF7 on the same instance', async () => {
+      const a = makeAdapter();
+      await a.onConnected(bf500Ctx());
+
+      const stored: Record<string, Buffer> = { [CHR_FFF3]: Buffer.from('03', 'hex') };
+      const ctx = makeCtx({
+        availableChars: new Set([CHR_WEIGHT, CHR_BODYCOMP, CHR_UCP, CHR_FFF1, CHR_FFF2, CHR_FFF3]),
+        read: vi.fn(async (uuid: string) => stored[uuid] ?? Buffer.alloc(0)),
+      });
+      await a.onConnected(ctx);
+      expect(ctx.subscribe).not.toHaveBeenCalled();
+      expect(writes(ctx).map((w) => w[0])).toEqual([CHR_TIME, CHR_FFF2, CHR_UCP]);
+
+      (ctx.write as ReturnType<typeof vi.fn>).mockClear();
+      a.parseCharNotification(CHR_UCP, Buffer.from('200201', 'hex'));
+      await flush();
+      expect(writes(ctx)).toEqual([[CHR_FFF3, '03']]);
+    });
+  });
+
   // #229: the Beurer app queries the vendor user list before the consent write
   // and, once consent is accepted, reads the user data back, writes it
   // unchanged and bumps the database change increment. Only after that commit
@@ -845,11 +991,16 @@ describe('BeurerBf720Adapter', () => {
 
   describe('empty vendor user list (#229)', () => {
     const FFF2 = uuid16(0xfff2);
+    const UCP = uuid16(0x2a9f);
     const EMPTY = /no stored user profiles/;
+    // The #229 BF788 answered the consent (USER_NOT_AUTHORIZED) before its list.
+    const rejected = (a: BeurerBf720Adapter) =>
+      a.parseCharNotification(UCP, Buffer.from('200205', 'hex'));
 
     it('warns that the scale has no users when 0xFFF2 answers 02', () => {
       const warn = vi.spyOn(bleLog, 'warn').mockImplementation(() => {});
       const a = makeAdapter();
+      rejected(a);
       expect(a.parseCharNotification(FFF2, Buffer.from('02', 'hex'))).toBeNull();
       expect(warn.mock.calls.flat().join(' ')).toMatch(EMPTY);
       warn.mockRestore();
@@ -858,6 +1009,7 @@ describe('BeurerBf720Adapter', () => {
     it('warns when the list terminates with 01 and no slot records', () => {
       const warn = vi.spyOn(bleLog, 'warn').mockImplementation(() => {});
       const a = makeAdapter();
+      rejected(a);
       a.parseCharNotification(FFF2, Buffer.from('01', 'hex'));
       expect(warn.mock.calls.flat().join(' ')).toMatch(EMPTY);
       warn.mockRestore();
@@ -866,6 +1018,7 @@ describe('BeurerBf720Adapter', () => {
     it('stays quiet when a slot record was listed', () => {
       const warn = vi.spyOn(bleLog, 'warn').mockImplementation(() => {});
       const a = makeAdapter();
+      rejected(a);
       a.parseCharNotification(FFF2, Buffer.from('0001ffffffbf070808c00103', 'hex'));
       a.parseCharNotification(FFF2, Buffer.from('01', 'hex'));
       expect(warn.mock.calls.flat().join(' ')).not.toMatch(EMPTY);
@@ -875,6 +1028,7 @@ describe('BeurerBf720Adapter', () => {
     it('does not report an empty user list for a truncated slot record', () => {
       const warn = vi.spyOn(bleLog, 'warn').mockImplementation(() => {});
       const a = makeAdapter();
+      rejected(a);
       expect(a.parseCharNotification(FFF2, Buffer.from('0001ff', 'hex'))).toBeNull();
       expect(warn.mock.calls.flat().join(' ')).not.toMatch(EMPTY);
       warn.mockRestore();
@@ -883,6 +1037,7 @@ describe('BeurerBf720Adapter', () => {
     it('does not report an empty user list for a zero-length frame', () => {
       const warn = vi.spyOn(bleLog, 'warn').mockImplementation(() => {});
       const a = makeAdapter();
+      rejected(a);
       expect(a.parseCharNotification(FFF2, Buffer.alloc(0))).toBeNull();
       expect(warn.mock.calls.flat().join(' ')).not.toMatch(EMPTY);
       warn.mockRestore();
@@ -907,10 +1062,31 @@ describe('BeurerBf720Adapter', () => {
     it('warns only once per session', () => {
       const warn = vi.spyOn(bleLog, 'warn').mockImplementation(() => {});
       const a = makeAdapter();
+      rejected(a);
       a.parseCharNotification(FFF2, Buffer.from('02', 'hex'));
       a.parseCharNotification(FFF2, Buffer.from('02', 'hex'));
       const hits = warn.mock.calls.filter((c) => String(c[0]).includes('no stored user')).length;
       expect(hits).toBe(1);
+      warn.mockRestore();
+    });
+
+    it('holds the advice while the consent is unanswered, and drops it once accepted', () => {
+      const warn = vi.spyOn(bleLog, 'warn').mockImplementation(() => {});
+      const a = makeAdapter();
+      a.parseCharNotification(FFF2, Buffer.from('01', 'hex'));
+      expect(warn.mock.calls.flat().join(' ')).not.toMatch(EMPTY);
+      a.parseCharNotification(UCP, Buffer.from('200201', 'hex'));
+      a.onSessionEnd();
+      expect(warn.mock.calls.flat().join(' ')).not.toMatch(EMPTY);
+      warn.mockRestore();
+    });
+
+    it('gives the advice at the end of a session whose consent was never answered', () => {
+      const warn = vi.spyOn(bleLog, 'warn').mockImplementation(() => {});
+      const a = makeAdapter();
+      a.parseCharNotification(FFF2, Buffer.from('01', 'hex'));
+      a.onSessionEnd();
+      expect(warn.mock.calls.flat().join(' ')).toMatch(EMPTY);
       warn.mockRestore();
     });
   });
@@ -1013,6 +1189,157 @@ describe('BeurerBf720Adapter', () => {
       } finally {
         warn.mockRestore();
       }
+    });
+
+    // #566: a slot the scale just created can hold defaults that look like a
+    // real profile (made-up values below). Writing into it needs a consent for
+    // it (PR #482, BF500), and provisioning then writes every field from config.
+    describe('a slot registered in this session (#566)', () => {
+      const DEFAULTS: Record<string, Buffer> = {
+        [DOB]: Buffer.from('d0070101', 'hex'),
+        [GENDER]: Buffer.from('01', 'hex'),
+        [HEIGHT]: Buffer.from('a000', 'hex'),
+        [FFF3]: Buffer.from('03', 'hex'),
+      };
+      const profile = {
+        ...defaultProfile(),
+        gender: 'male' as const,
+        height: 181,
+        birthDate: '1979-03-11',
+      };
+
+      function registering(provision: boolean, registerNewUser = true): ConnectionContext {
+        const ctx = ctxWith(DEFAULTS, { profile });
+        (ctx as unknown as { scaleAuth: Record<string, unknown> }).scaleAuth = {
+          pin: 3752,
+          userIndex: 1,
+          registerNewUser,
+          provision,
+        };
+        return ctx;
+      }
+      const hexWrites = (ctx: ConnectionContext) =>
+        (ctx.write as ReturnType<typeof vi.fn>).mock.calls.map((c) => [
+          c[0],
+          Buffer.from(c[1] as Buffer | number[]).toString('hex'),
+        ]);
+
+      it('consents to the assigned slot, then writes the profile from config', async () => {
+        const a = makeAdapter();
+        const ctx = registering(true);
+        await a.onConnected(ctx);
+        await settle();
+        (ctx.write as ReturnType<typeof vi.fn>).mockClear();
+
+        a.parseCharNotification(UCP, Buffer.from('20010104', 'hex'));
+        await settle();
+        // Consent `02 <index> <code LE>` for slot 4, and nothing written before its answer.
+        expect(hexWrites(ctx)).toEqual([[UCP, '0204a80e']]);
+
+        a.parseCharNotification(UCP, Buffer.from('200201', 'hex'));
+        await settle();
+        expect(hexWrites(ctx).slice(1)).toEqual([
+          [DOB, 'bb07030b'],
+          [GENDER, '00'],
+          [HEIGHT, 'b500'],
+          [FFF3, '03'],
+          [DBINC, '01000000'],
+        ]);
+      });
+
+      it('consents to the new slot when its answer comes before the write resolves', async () => {
+        const a = makeAdapter();
+        const ctx = registering(true);
+        (ctx.write as ReturnType<typeof vi.fn>).mockImplementation(
+          async (uuid: string, data: number[]) => {
+            if (uuid === UCP && data[0] === 0x01) {
+              a.parseCharNotification(UCP, Buffer.from('20010104', 'hex'));
+            }
+          },
+        );
+        await a.onConnected(ctx);
+        await settle();
+        expect(hexWrites(ctx)).toContainEqual([UCP, '0204a80e']);
+      });
+
+      it('warns when the consent to the new slot is never answered', async () => {
+        const warn = vi.spyOn(bleLog, 'warn').mockImplementation(() => {});
+        const a = makeAdapter();
+        const ctx = registering(true);
+        await a.onConnected(ctx);
+        a.parseCharNotification(UCP, Buffer.from('20010104', 'hex'));
+        await settle();
+        a.onSessionEnd();
+        expect(warn.mock.calls.flat().join(' ')).toContain('never answered the consent');
+        warn.mockRestore();
+      });
+
+      it('drops the empty user-list advice once a slot was registered', async () => {
+        const warn = vi.spyOn(bleLog, 'warn').mockImplementation(() => {});
+        const a = makeAdapter();
+        const ctx = registering(true);
+        await a.onConnected(ctx);
+        a.parseCharNotification(FFF2, Buffer.from('01', 'hex'));
+        a.parseCharNotification(UCP, Buffer.from('20010104', 'hex'));
+        await settle();
+        a.onSessionEnd();
+        expect(warn.mock.calls.flat().join(' ')).not.toMatch(/no stored user profiles/);
+        warn.mockRestore();
+      });
+
+      it('keeps the defaults without beurer_provision', async () => {
+        const a = makeAdapter();
+        const ctx = registering(false);
+        await a.onConnected(ctx);
+        a.parseCharNotification(UCP, Buffer.from('20010104', 'hex'));
+        a.parseCharNotification(UCP, Buffer.from('200201', 'hex'));
+        await settle();
+        expect(hexWrites(ctx)).toContainEqual([DOB, 'd0070101']);
+        expect(hexWrites(ctx)).toContainEqual([GENDER, '01']);
+      });
+
+      it('fills only empty fields when the answer names no slot', async () => {
+        const a = makeAdapter();
+        const ctx = registering(true);
+        await a.onConnected(ctx);
+        a.parseCharNotification(UCP, Buffer.from('200101', 'hex'));
+        await settle();
+        expect(hexWrites(ctx).filter((w) => w[0] === UCP && w[1].startsWith('02'))).toEqual([]);
+        expect(hexWrites(ctx)).toContainEqual([DOB, 'd0070101']);
+      });
+
+      it('ignores a registration answer this session did not ask for', async () => {
+        const a = makeAdapter();
+        const ctx = registering(true, false);
+        await a.onConnected(ctx);
+        a.parseCharNotification(UCP, Buffer.from('20010101', 'hex'));
+        a.parseCharNotification(UCP, Buffer.from('200201', 'hex'));
+        await settle();
+        expect(hexWrites(ctx)).toContainEqual([DOB, 'd0070101']);
+        expect(hexWrites(ctx)).toContainEqual([HEIGHT, 'a000']);
+      });
+
+      it('keeps the populated profile on the next connection to that slot', async () => {
+        const a = makeAdapter();
+        const first = registering(true);
+        await a.onConnected(first);
+        a.parseCharNotification(UCP, Buffer.from('20010104', 'hex'));
+        a.parseCharNotification(UCP, Buffer.from('200201', 'hex'));
+        await settle();
+
+        const next = ctxWith(DEFAULTS, { profile, provision: true });
+        (next as unknown as { scaleAuth: Record<string, unknown> }).scaleAuth = {
+          pin: 3752,
+          userIndex: 4,
+          provision: true,
+        };
+        a.onSessionStart();
+        await a.onConnected(next);
+        a.parseCharNotification(UCP, Buffer.from('200201', 'hex'));
+        await settle();
+        expect(hexWrites(next)).toContainEqual([DOB, 'd0070101']);
+        expect(hexWrites(next)).toContainEqual([GENDER, '01']);
+      });
     });
 
     // Silence after the consent write is the failure mode behind #83, #290 and

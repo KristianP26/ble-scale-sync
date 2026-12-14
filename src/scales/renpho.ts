@@ -21,6 +21,7 @@ import { qnCanRun } from './qn-scale/matching.js';
 import { ownAddressBytes, uuidClaimHits, type MatchDescriptor } from './match-descriptor.js';
 import { parseSigDateTime, trustedScaleTime, type SigClock } from './sig-wss.js';
 import { isHistoricalReading } from '../interfaces/reading-time.js';
+import { errMsg } from '../utils/error.js';
 
 /**
  * Handler for RENPHO ES-WBE28 / "Renpho-Scale" (Elis 1 family).
@@ -77,6 +78,8 @@ const CHR_AGE = uuid16(0x2a80);
 const CHR_DOB = uuid16(0x2a85);
 const CHR_HEIGHT = uuid16(0x2a8e);
 const CHR_VENDOR_2AFF = uuid16(0x2aff);
+// Current Time Service 0x1805: the scale's clock, SIG Date Time in the first 7 bytes.
+const CHR_CURRENT_TIME = uuid16(0x2a2b);
 
 // QN vendor service UUIDs (used for exclusion).
 const SVC_QN_T1 = 'ffe0';
@@ -183,6 +186,40 @@ const FLAG_TIMESTAMP = 0x02;
  * UTC, so with less than half of that they never both fit.
  */
 const CLOCK_ZONE_TOLERANCE_MS = 15 * 60 * 1000;
+
+/**
+ * How long onConnected waits for the Current Time read before it enables the
+ * measurement notifications without it. A late answer is dropped.
+ */
+const CURRENT_TIME_READ_TIMEOUT_MS = 3000;
+
+/** A stamp read both ways, as ms from now. */
+interface ClockOffsets {
+  local: number;
+  utc: number;
+}
+
+function clockOffsets(stamp: (clock: SigClock) => Date | undefined): ClockOffsets | undefined {
+  const now = Date.now();
+  const local = stamp('local');
+  const utc = stamp('utc');
+  if (!local || !utc) return undefined;
+  return { local: local.getTime() - now, utc: utc.getTime() - now };
+}
+
+/** The clock a stamp places: the one reading within the tolerance, if exactly one is. */
+function placedClock(o: ClockOffsets): SigClock | undefined {
+  const fits = (ms: number): boolean => Math.abs(ms) <= CLOCK_ZONE_TOLERANCE_MS;
+  if (fits(o.local) === fits(o.utc)) return undefined;
+  return fits(o.utc) ? 'utc' : 'local';
+}
+
+function describeOffsets(o: ClockOffsets): string {
+  const secs = (ms: number): string => `${ms >= 0 ? '+' : ''}${Math.round(ms / 1000)} s`;
+  return `${secs(o.utc)} from now read as UTC, ${secs(o.local)} as local time`;
+}
+
+const clockName = (clock: SigClock): string => (clock === 'utc' ? 'UTC' : 'local time');
 
 // Body Composition Measurement flag bit 12: the measurement is split across
 // two packets, and the spec sets it in both (BCS 1.0, 3.2.1).
@@ -307,6 +344,9 @@ export class RenphoScaleAdapter
   }
 
   async onConnected(ctx: ConnectionContext): Promise<void> {
+    // Taken before the first await: a session that starts during the init writes
+    // must not get this connection's clock.
+    const session = this.s;
     // Consent on the SIG User Control Point is what unlocks the stream, so it is
     // the only hard requirement. The vendor 0xFFE2 service is not advertised, so a
     // device picked on its advertisement alone (any "renpho" name, or the nameless
@@ -340,10 +380,72 @@ export class RenphoScaleAdapter
       if (ctx.availableChars.has(uuid)) await ctx.write(uuid, payload, true);
     }
 
+    // Read the scale clock before the first measurement frame can arrive, so a
+    // weigh-in finished before the connection, which comes without a live frame
+    // to place the clock by, is still dated right (#569).
+    if (ctx.availableChars.has(CHR_CURRENT_TIME)) {
+      if (this.s !== session) return; // a new session started meanwhile
+      await this.placeClockFromCurrentTime(ctx, session);
+      if (this.s !== session) return;
+    }
+
     // 4. Enable measurement notifications LAST, as the app does.
     await ctx.subscribe(CHR_WEIGHT);
     await ctx.subscribe(CHR_BODYCOMP);
     bleLog.debug('Renpho ES-WBE28: consent + profile sent, measurement notifications enabled');
+  }
+
+  /**
+   * Place the scale clock from its Current Time characteristic: the same rule
+   * as a live frame (placeScaleClock), but the stamp is the clock now, so no
+   * stored record can pass for it. That the measurement stamps run on this
+   * clock is a hypothesis (#569). A failed or slow read leaves the clock to the
+   * live frames.
+   */
+  private async placeClockFromCurrentTime(
+    ctx: ConnectionContext,
+    session: RenphoSession,
+  ): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    const read = ctx.read(CHR_CURRENT_TIME);
+    read.catch(() => undefined); // the race below may stop waiting for it
+    let data: Buffer | undefined;
+    try {
+      data = await Promise.race([
+        read,
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(() => resolve(undefined), CURRENT_TIME_READ_TIMEOUT_MS);
+        }),
+      ]);
+    } catch (err) {
+      bleLog.debug(`Renpho ES-WBE28: Current Time read failed: ${errMsg(err)}`);
+      return;
+    } finally {
+      clearTimeout(timer);
+    }
+    if (!data) {
+      bleLog.debug('Renpho ES-WBE28: Current Time read timed out');
+      return;
+    }
+    if (session.clock) return;
+    const hexData = data.toString('hex');
+    const offsets = clockOffsets((clock) => trustedScaleTime(parseSigDateTime(data, 0, clock)));
+    if (!offsets) {
+      bleLog.debug(`Renpho ES-WBE28: Current Time ${hexData} is not a date`);
+      return;
+    }
+    session.clock = placedClock(offsets);
+    if (session.clock) {
+      bleLog.debug(
+        `Renpho ES-WBE28: the scale clock keeps ${clockName(session.clock)} ` +
+          `(Current Time ${hexData}, ${describeOffsets(offsets)})`,
+      );
+    } else {
+      bleLog.debug(
+        `Renpho ES-WBE28: Current Time ${hexData} did not place the scale clock ` +
+          `(${describeOffsets(offsets)})`,
+      );
+    }
   }
 
   /** Ordered (characteristic, bytes) profile writes mirroring the app. */
@@ -464,22 +566,14 @@ export class RenphoScaleAdapter
     const finalAfterWeighing = (flags & FLAG_FINAL) !== 0 && this.s.weighing;
     if (raw > 0 && !weighing && !finalAfterWeighing) return;
 
-    const now = Date.now();
-    const offsetMs = (clock: SigClock): number | undefined => {
-      const ts = trustedScaleTime(parseSigDateTime(data, 3, clock));
-      return ts && ts.getTime() - now;
-    };
-    const local = offsetMs('local');
-    const utc = offsetMs('utc');
-    if (local === undefined || utc === undefined) return;
-    const fits = (ms: number): boolean => Math.abs(ms) <= CLOCK_ZONE_TOLERANCE_MS;
-    if (fits(local) !== fits(utc)) this.s.clock = fits(utc) ? 'utc' : 'local';
-
-    const secs = (ms: number): string => `${ms >= 0 ? '+' : ''}${Math.round(ms / 1000)} s`;
-    const offsets = `${secs(utc)} from now read as UTC, ${secs(local)} as local time`;
+    const o = clockOffsets((clock) => trustedScaleTime(parseSigDateTime(data, 3, clock)));
+    if (!o) return;
+    this.s.clock = placedClock(o);
+    const offsets = describeOffsets(o);
     if (this.s.clock) {
-      const kept = this.s.clock === 'utc' ? 'UTC' : 'local time';
-      bleLog.debug(`Renpho ES-WBE28: the scale clock keeps ${kept} (stamp ${offsets})`);
+      bleLog.debug(
+        `Renpho ES-WBE28: the scale clock keeps ${clockName(this.s.clock)} (stamp ${offsets})`,
+      );
     } else if (!this.s.clockUnplacedLogged) {
       this.s.clockUnplacedLogged = true;
       bleLog.debug(`Renpho ES-WBE28: scale clock not placed by this frame (stamp ${offsets})`);

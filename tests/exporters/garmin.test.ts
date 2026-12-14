@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import { Writable, PassThrough } from 'node:stream';
 import { join } from 'node:path';
 import type { BodyComposition } from '../../src/interfaces/scale-adapter.js';
+import type { ExportContext } from '../../src/interfaces/exporter.js';
 
 const samplePayload: BodyComposition = {
   weight: 80,
@@ -477,6 +478,68 @@ describe('GarminExporter', () => {
     await exporter.export(samplePayload);
 
     expect(captured.getStdinBody()).not.toContain('weight_only');
+  });
+
+  // ─── Skeletal muscle (#568) ───────────────────────────────────────────────
+
+  /** Sends one reading through the exporter and returns the stdin payload. */
+  async function uploadedPayload(
+    data: BodyComposition,
+    context?: ExportContext,
+    config?: { weight_only?: boolean; skip_metabolic_age?: boolean },
+  ): Promise<Record<string, unknown>> {
+    const captured = makeCapturingUploadFactory(JSON.stringify({ success: true }), 0);
+    mockSpawn.mockImplementation((_cmd: string, args: string[]) => {
+      if (args[0] === '--version') return createVersionCheckProc(0);
+      return captured.factory();
+    });
+    const { GarminExporter } = await import('../../src/exporters/garmin.js');
+    const result = await new GarminExporter(config).export(data, context);
+    expect(result.success).toBe(true);
+    return JSON.parse(captured.getStdinBody()) as Record<string, unknown>;
+  }
+
+  it('sends Garmin the skeletal muscle estimate, not fat-free mass minus bone', async () => {
+    // 80 kg at 18.5 % fat: lean mass 65.2 kg, 54 % of it 35.208 kg.
+    const payload = await uploadedPayload(samplePayload);
+    expect(payload.muscleMass).toBe(35.21);
+  });
+
+  it('uses the athlete factor from the export context', async () => {
+    // 60 % of 65.2 kg.
+    const payload = await uploadedPayload(samplePayload, { isAthlete: true });
+    expect(payload.muscleMass).toBe(39.12);
+  });
+
+  it("prefers the scale's own skeletal muscle percentage, as a share of weight", async () => {
+    const payload = await uploadedPayload({ ...samplePayload, skeletalMusclePercent: 43.9 });
+    expect(payload.muscleMass).toBe(35.12);
+  });
+
+  it('leaves Garmin muscle mass empty without a body fat to estimate from', async () => {
+    const payload = await uploadedPayload({
+      ...samplePayload,
+      bodyFatPercent: null,
+      waterPercent: null,
+      boneMass: null,
+      muscleMass: null,
+      visceralFat: null,
+      physiqueRating: null,
+    });
+    expect(payload.muscleMass).toBeNull();
+  });
+
+  it('keeps the skeletal value with skip_metabolic_age and still flags weight_only', async () => {
+    const skipAge = await uploadedPayload(samplePayload, undefined, { skip_metabolic_age: true });
+    expect(skipAge.muscleMass).toBe(35.21);
+    const weightOnly = await uploadedPayload(samplePayload, undefined, { weight_only: true });
+    expect(weightOnly.weight_only).toBe(true);
+  });
+
+  it('does not change the payload the other exporters get', async () => {
+    const data = { ...samplePayload };
+    await uploadedPayload(data, { isAthlete: true });
+    expect(data.muscleMass).toBe(62.4);
   });
 
   it('combines weight_only with a back-dated timestamp', async () => {

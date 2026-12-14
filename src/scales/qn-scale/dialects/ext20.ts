@@ -27,7 +27,11 @@ import {
   type ExtendedResult,
 } from '../frames.js';
 import type { QnScaleAdapter } from '../index.js';
-import type { ScaleCompositionContext, ScaleCompositionPin } from '../own-composition.js';
+import {
+  seconds,
+  type ScaleCompositionContext,
+  type ScaleCompositionPin,
+} from '../own-composition.js';
 import type { QnSession } from '../session.js';
 import { dialect as va19 } from './va19.js';
 
@@ -128,7 +132,9 @@ function noteResultBlockOnDynamicPackage(s: QnSession, data: Buffer): void {
  * after the scale accepted the profile: the scale measured after that, so its
  * own composition can be for that profile (#331). Its weight (BE u16 /100 at
  * [5..6]) is kept, so a 0xB1 the scale replays from before, after a reconnect,
- * does not pass for this weigh-in (own-composition.ts). The frame itself goes
+ * does not pass for this weigh-in (own-composition.ts). A session with no such
+ * frame (a CS10G woken by the person stepping on) is judged by when its 0xB1
+ * came instead (EXT20_RESULT_MIN_MS, #501). The frame itself goes
  * on to the shared path, which does not read it.
  */
 function noteLiveFrame(s: QnSession, data: Buffer): void {
@@ -456,7 +462,8 @@ function hasMeasurement(decoded: ExtendedResult): boolean {
 
 /**
  * What the session sent the scale and heard back right now, snapshot (#394).
- * A split 0xB1 takes it when its first part comes (beginAssembly).
+ * A split 0xB1 takes it when its first part comes (beginAssembly), so the time
+ * since the acceptance is that of the first part (#501).
  */
 function compositionContext(s: QnSession): ScaleCompositionContext {
   return {
@@ -465,6 +472,7 @@ function compositionContext(s: QnSession): ScaleCompositionContext {
     valueType: s.readyValueType,
     measuredAfterVisit: s.measuredAfterVisit,
     liveWeightAfterVisit: s.liveWeightAfterVisit,
+    resultAfterVisitMs: s.visitAcceptedAtMs === null ? null : Date.now() - s.visitAcceptedAtMs,
     a4PreludeSent: s.a4PreludeSent,
   };
 }
@@ -488,6 +496,12 @@ function pinOwnComposition(
     return;
   }
   bleLog.info('QN: the scale sent its own body composition for this weigh-in (#331)');
+  if (context.resultAfterVisitMs != null) {
+    bleLog.debug(
+      `QN: the 0xb1 came ${seconds(context.resultAfterVisitMs)} after the scale accepted ` +
+        'the profile (#501)',
+    );
+  }
   const { composition } = decoded;
   if (context.valueType === 1) {
     const w = reading.weight;
@@ -506,6 +520,7 @@ function pinOwnComposition(
     valueType: context.valueType,
     measuredAfterVisit: context.measuredAfterVisit,
     liveWeightAfterVisit: context.liveWeightAfterVisit,
+    resultAfterVisitMs: context.resultAfterVisitMs,
     a4PreludeSent: context.a4PreludeSent,
     requiresAlgorithmOption: true,
     exportsSkeletalMuscle: true,

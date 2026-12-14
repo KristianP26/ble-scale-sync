@@ -11,6 +11,7 @@ import { configDir } from '../config/paths.js';
 import { resolveTokenDir } from '../config/token-dirs.js';
 import { isSupportedPython, parsePythonVersion } from '../garmin-cli.js';
 import { errMsg } from '../utils/error.js';
+import { estimateSkeletalMuscleKg, r2 } from '../scales/body-comp-helpers.js';
 
 const log = createLogger('Garmin');
 
@@ -111,6 +112,29 @@ type GarminUploadPayload = BodyComposition & {
   weight_only?: boolean;
   skip_metabolic_age?: boolean;
 };
+
+/**
+ * The muscle mass Garmin gets: skeletal muscle, because Garmin Connect shows
+ * its muscle field as Skeletal Muscle Mass and Garmin's own scales fill it with
+ * skeletal muscle (#568). `muscleMass` in the payload is fat-free mass minus
+ * bone, some 25 kg more at 100 kg, and stays what every other exporter gets.
+ *
+ * The scale's own skeletal muscle percentage when it reports one, taken as a
+ * share of body weight (an assumption: neither vendor states the base), else
+ * the lean-mass estimate. Null without a body fat, when there is nothing to
+ * estimate from.
+ */
+export function garminSkeletalMuscle(
+  data: BodyComposition,
+  isAthlete: boolean,
+): { kg: number; source: 'scale' | 'estimate' } | null {
+  if (data.skeletalMusclePercent !== undefined) {
+    return { kg: r2((data.weight * data.skeletalMusclePercent) / 100), source: 'scale' };
+  }
+  if (data.bodyFatPercent === null) return null;
+  const leanMassKg = data.weight * (1 - data.bodyFatPercent / 100);
+  return { kg: r2(estimateSkeletalMuscleKg(leanMassKg, isAthlete)), source: 'estimate' };
+}
 
 function uploadToGarmin(
   payload: GarminUploadPayload,
@@ -330,6 +354,19 @@ export class GarminExporter implements Exporter {
     }
     const payload: GarminUploadPayload = { ...data };
     if (context?.timestamp) payload.timestamp = context.timestamp.toISOString();
+    // On this copy only: the other exporters keep fat-free mass minus bone.
+    const skeletal = garminSkeletalMuscle(data, context?.isAthlete === true);
+    payload.muscleMass = skeletal?.kg ?? null;
+    if (!this.entryConfig.weight_only) {
+      log.debug(
+        skeletal
+          ? `Garmin muscle mass: ${skeletal.kg} kg skeletal muscle, ` +
+              (skeletal.source === 'scale'
+                ? "from the scale's skeletal muscle percentage (#568)"
+                : 'estimated from lean mass (#568)')
+          : 'Garmin muscle mass: left empty, there is no body fat to estimate skeletal muscle from',
+      );
+    }
     if (this.entryConfig.weight_only) payload.weight_only = true;
     if (this.entryConfig.skip_metabolic_age) payload.skip_metabolic_age = true;
 

@@ -811,6 +811,160 @@ describe('RenphoScaleAdapter', () => {
     });
   });
 
+  // #569: a weigh-in finished before the connection comes as a lone final 0x2E,
+  // no live frame places the clock, and on a clock on UTC the reading was an
+  // hour old in Berlin. The Current Time read places it before that frame.
+  describe('scale clock from Current Time (#569)', () => {
+    const CHR_CURRENT_TIME = uuid16(0x2a2b);
+    const WITH_CTS = new Set([...ALL_CHARS, CHR_CURRENT_TIME]);
+    const FINAL_569 = hex('2e9e06ea070c0c122616aaf500ba00');
+    /** The final frame's stamp, 2026-12-12 18:38:22, read as UTC. */
+    const STAMP_569 = Date.UTC(2026, 11, 12, 18, 38, 22);
+    const CONNECTED_569 = Date.UTC(2026, 11, 12, 18, 38, 24, 362);
+    /** Current Time 2026-12-12 18:38:24, Saturday. */
+    const CTS_UTC = hex('ea070c0c122618060000');
+    /** The same wall time an hour later: the clock keeps Berlin time. */
+    const CTS_BERLIN = hex('ea070c0c132618060000');
+
+    function inBerlin<T>(fn: () => Promise<T>): Promise<T> {
+      const saved = process.env.TZ;
+      process.env.TZ = 'Europe/Berlin';
+      vi.useFakeTimers({ now: CONNECTED_569 });
+      return fn().finally(() => {
+        vi.useRealTimers();
+        if (saved === undefined) delete process.env.TZ;
+        else process.env.TZ = saved;
+      });
+    }
+
+    const ctsCtx = (read: ConnectionContext['read']): ConnectionContext =>
+      makeCtx({ availableChars: WITH_CTS, read: vi.fn(read) });
+
+    it('dates the lone final frame on a clock on UTC as live', () =>
+      inBerlin(async () => {
+        const a = makeAdapter();
+        await a.onConnected(ctsCtx(async () => CTS_UTC));
+        const reading = a.parseCharNotification(CHR_WEIGHT, FINAL_569);
+        expect(reading!.timestamp!.getTime()).toBe(STAMP_569);
+        expect(isHistoricalReading(reading!)).toBe(false);
+      }));
+
+    it('keeps local time when the Current Time reads as local time', () =>
+      inBerlin(async () => {
+        const a = makeAdapter();
+        await a.onConnected(ctsCtx(async () => CTS_BERLIN));
+        const reading = a.parseCharNotification(CHR_WEIGHT, FINAL_569);
+        expect(reading!.timestamp!.getTime()).toBe(STAMP_569 - HOUR);
+      }));
+
+    it.each([
+      ['a failed read', async (): Promise<Buffer> => Promise.reject(new Error('GATT error'))],
+      ['a short answer', async (): Promise<Buffer> => hex('ea070c')],
+      ['an empty answer', async (): Promise<Buffer> => Buffer.alloc(0)],
+    ])('leaves the clock unplaced after %s and still enables the measurements', (_c, read) =>
+      inBerlin(async () => {
+        const a = makeAdapter();
+        const ctx = ctsCtx(read);
+        await a.onConnected(ctx);
+        expect(ctx.subscribe).toHaveBeenCalledWith(CHR_WEIGHT);
+        expect(ctx.subscribe).toHaveBeenCalledWith(CHR_BODYCOMP);
+        const reading = a.parseCharNotification(CHR_WEIGHT, FINAL_569);
+        expect(reading!.timestamp!.getTime()).toBe(STAMP_569 - HOUR);
+      }),
+    );
+
+    it('places nothing on a host in UTC, where both readings fit', async () => {
+      vi.useFakeTimers({ now: CONNECTED_569 });
+      const debug = vi.spyOn(bleLog, 'debug').mockImplementation(() => {});
+      try {
+        await makeAdapter().onConnected(ctsCtx(async () => CTS_UTC));
+        // Both zones date a frame alike here, so only the log tells the clock apart.
+        expect(
+          debug.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('Current Time')),
+        ).toEqual([
+          'Renpho ES-WBE28: Current Time ea070c0c122618060000 did not place the scale clock ' +
+            '(0 s from now read as UTC, 0 s as local time)',
+        ]);
+      } finally {
+        debug.mockRestore();
+        vi.useRealTimers();
+      }
+    });
+
+    it('does not read when a new session started during the init writes', () =>
+      inBerlin(async () => {
+        const a = makeAdapter();
+        const ctx = ctsCtx(async () => CTS_UTC);
+        let first = true;
+        vi.mocked(ctx.write).mockImplementation(async () => {
+          if (first) {
+            first = false;
+            a.onSessionStart();
+          }
+        });
+        await a.onConnected(ctx);
+        expect(ctx.read).not.toHaveBeenCalled();
+        expect(ctx.subscribe).not.toHaveBeenCalled();
+        const reading = a.parseCharNotification(CHR_WEIGHT, FINAL_569);
+        expect(reading!.timestamp!.getTime()).toBe(STAMP_569 - HOUR);
+      }));
+
+    it('stops waiting for a read that never answers', () =>
+      inBerlin(async () => {
+        const a = makeAdapter();
+        let answer: (b: Buffer) => void = () => {};
+        const ctx = ctsCtx(() => new Promise<Buffer>((resolve) => (answer = resolve)));
+        const done = a.onConnected(ctx);
+        await vi.advanceTimersByTimeAsync(2999);
+        expect(ctx.subscribe).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        await done;
+        expect(ctx.subscribe).toHaveBeenCalledWith(CHR_WEIGHT);
+        answer(CTS_UTC); // too late: the clock stays to the live frames
+        await Promise.resolve();
+        const reading = a.parseCharNotification(CHR_WEIGHT, FINAL_569);
+        expect(reading!.timestamp!.getTime()).toBe(STAMP_569 - HOUR);
+      }));
+
+    it('does not read without the characteristic', async () => {
+      const a = makeAdapter();
+      const ctx = makeCtx();
+      await a.onConnected(ctx);
+      expect(ctx.read).not.toHaveBeenCalled();
+    });
+
+    it('drops the answer and the rest of the init when a new session started meanwhile', () =>
+      inBerlin(async () => {
+        const a = makeAdapter();
+        let answer: (b: Buffer) => void = () => {};
+        const ctx = ctsCtx(() => new Promise<Buffer>((resolve) => (answer = resolve)));
+        const done = a.onConnected(ctx);
+        await vi.waitUntil(() => vi.mocked(ctx.read).mock.calls.length > 0);
+        a.onSessionStart();
+        answer(CTS_UTC);
+        await done;
+        expect(ctx.subscribe).not.toHaveBeenCalled();
+        const reading = a.parseCharNotification(CHR_WEIGHT, FINAL_569);
+        expect(reading!.timestamp!.getTime()).toBe(STAMP_569 - HOUR);
+      }));
+
+    it('logs the clock it placed with the answer', () =>
+      inBerlin(async () => {
+        const debug = vi.spyOn(bleLog, 'debug').mockImplementation(() => {});
+        try {
+          await makeAdapter().onConnected(ctsCtx(async () => CTS_UTC));
+          expect(
+            debug.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('Current Time')),
+          ).toEqual([
+            'Renpho ES-WBE28: the scale clock keeps UTC (Current Time ea070c0c122618060000, ' +
+              '0 s from now read as UTC, -3600 s as local time)',
+          ]);
+        } finally {
+          debug.mockRestore();
+        }
+      }));
+  });
+
   describe('computeMetrics()', () => {
     it('uses impedance (BIA) for body fat when present', () => {
       const a = makeAdapter();

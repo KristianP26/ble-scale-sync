@@ -126,10 +126,11 @@ describe('MedisanaBs44xAdapter', () => {
   });
 
   describe('characteristics', () => {
-    it('enables 0x8A22 before 0x8A21 and writes the time to 0x8A81', () => {
+    it('enables 0x8A22, 0x8A21 and optional 0x8A82, then writes the time to 0x8A81', () => {
       expect(makeAdapter().characteristics).toEqual([
         { uuid: F, type: 'notify' },
         { uuid: W, type: 'notify' },
+        { uuid: '00008a8200001000800000805f9b34fb', type: 'notify', optional: true },
         { uuid: '00008a8100001000800000805f9b34fb', type: 'write' },
       ]);
     });
@@ -198,6 +199,19 @@ describe('MedisanaBs44xAdapter memory (#511)', () => {
     adapter.onSessionStart();
     return adapter;
   }
+
+  it('ignores a 0x8A82 frame, logs it and still pairs the next 0x8A21 + 0x8A22 record', () => {
+    const debug = vi.spyOn(bleLog, 'debug');
+    const adapter = session();
+    const junk = Buffer.from('0102030405', 'hex');
+    expect(adapter.parseCharNotification('00008a8200001000800000805f9b34fb', junk)).toBeNull();
+    expect(
+      debug.mock.calls.some((c) => String(c[0]).includes('0x8A82 frame (ignored): 0102030405')),
+    ).toBe(true);
+    const raw = RAWS[LAST];
+    expect(adapter.parseCharNotification(W, weightFrame(raw))).toBeNull();
+    expect(adapter.parseCharNotification(F, featureFrame(raw))).not.toBeNull();
+  });
 
   it('holds 30 records, the last 8 s old, two earlier ones inside the 5 min window', () => {
     expect(RAWS).toHaveLength(30);

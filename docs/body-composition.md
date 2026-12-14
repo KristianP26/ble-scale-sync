@@ -16,7 +16,7 @@ BLE Scale Sync computes body composition from the weight, the impedance the scal
 | Body fat        | %        | From impedance (BIA), from the scale, or estimated from BMI |
 | Water           | %        | Total body water                                         |
 | Bone mass       | kg       | Estimated bone mineral content                           |
-| Muscle mass     | kg       | Fat-free mass minus bone, or the scale's own value       |
+| Muscle mass     | kg       | Fat-free mass minus bone, or the scale's own value. Garmin gets [skeletal muscle](/exporters#garmin) |
 | Visceral fat    | 1-59     | Internal organ fat rating                                |
 | BMR             | kcal     | Basal metabolic rate                                     |
 | Metabolic age   | years    | Age whose BMR matches yours                              |

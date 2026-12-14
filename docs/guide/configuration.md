@@ -162,7 +162,7 @@ users:
 | `estimate_body_composition` | `true`  | `false`: a weigh-in without measured body composition exports no body fat, water, bone mass, muscle mass, visceral fat or physique rating instead of an estimate. See [Exporters](/exporters#weigh-ins-without-body-composition). |
 | `beurer_pin`                | (none)  | Beurer and Sanitas scales with a consent code, 0 to 9999. Read from the first user. See [Beurer and Sanitas](./scales/beurer). |
 | `beurer_user_index`         | `1`     | User slot on the scale that the consent code belongs to, read from the first user like `beurer_pin`. With several users, a set value also assigns that slot's weigh-ins to this user. See [Scale user slot](/multi-user#scale-user-slot). |
-| `beurer_provision`          | `false` | Write this profile into a Beurer scale that has no stored user. |
+| `beurer_provision`          | `false` | Write this profile into the fields a Beurer scale reports as empty, or into every field of a slot registered in the same session. |
 | `beurer_register_new_user`  | `false` | Create a new user record on the scale, once. See [Beurer and Sanitas](./scales/beurer). |
 
 The weight and time of each user's last live weigh-in are kept in `.last-live-weigh-ins.json` next to `config.yaml`, for the [replay check](/exporters#historical-readings).

@@ -781,6 +781,21 @@ export const RECENT_LIVE_RESULTS = 4;
 export const MEASURED_ANSWER_MIN_MS = 3_000;
 
 /**
+ * How long after the scale accepted the profile a 20-byte 0xB1 (its first part
+ * when split) must come to count as measured in this session when no live frame
+ * came between them (#501).
+ *
+ * A CS10G woken by the person stepping on sends no live frame on the link: in
+ * five such sessions (two logs) its 0xB1 came 12.3 to 14.3 s after the
+ * acceptance, about the length of its BIA, and every one of them was a weigh-in
+ * of that session. A result the scale had before the acceptance would come
+ * sooner, as the 19-byte answer does at 0.9 s, but no log has shown one on this
+ * dialect, so 8 s is a margin chosen below the shortest of those sessions, not
+ * a measured bound: a replay that came later would pass.
+ */
+export const EXT20_RESULT_MIN_MS = 8_000;
+
+/**
  * How long the link is held after the 19-byte dialect's stable weight for its
  * 0x16 (#331, D037).
  *

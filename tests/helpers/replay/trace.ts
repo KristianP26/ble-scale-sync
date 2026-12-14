@@ -20,6 +20,8 @@ export interface Trace {
   steps: TraceStep[];
   /** When the link drops, in ms from the session start. Default: the harness drops it once nothing is left to wait for. */
   disconnectAtMs?: number;
+  /** What a read of a characteristic answers, hex keyed by its short UUID (`2a2b`). Default: nothing. */
+  reads?: Record<string, string>;
 }
 
 export interface TraceStep {

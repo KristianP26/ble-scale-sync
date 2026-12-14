@@ -414,10 +414,11 @@ export function buildPayload(
   // muscle. This is NOT what the muscleMass field means (see below), but the
   // physique rating's thresholds are calibrated against it, so it is kept as
   // that heuristic's input rather than silently re-scaled.
-  const skeletalMuscleEstimate = lbm * (p.isAthlete ? 0.6 : 0.54);
+  const skeletalMuscleEstimate = estimateSkeletalMuscleKg(lbm, p.isAthlete);
 
-  // Muscle mass is fat-free mass minus bone, which is what both the vendor apps
-  // and Garmin Connect mean by the term. This used to fall back to the skeletal
+  // Muscle mass is fat-free mass minus bone, which is what the vendor apps mean
+  // by the term. Garmin Connect's muscle field is skeletal muscle instead, so
+  // the Garmin exporter sends that (#568). This used to fall back to the skeletal
   // muscle estimate above, which under-reports by roughly a third of body weight
   // on every impedance-only scale (#253).
   //
@@ -574,6 +575,16 @@ export function uuid16(code: number): string {
  */
 export function normalizeServiceUuid(uuid: string): string {
   return normalizeUuid(uuid);
+}
+
+/**
+ * Skeletal muscle in kg, estimated as a share of lean body mass: 54 %, 60 % for
+ * an athlete. A heuristic, unrounded: the physique rating's thresholds are
+ * calibrated on it (D002), and the Garmin exporter sends it as Garmin's
+ * skeletal muscle mass when the scale reports no skeletal muscle (#568).
+ */
+export function estimateSkeletalMuscleKg(leanMassKg: number, isAthlete: boolean): number {
+  return leanMassKg * (isAthlete ? 0.6 : 0.54);
 }
 
 export function r2(v: number): number {

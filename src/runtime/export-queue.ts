@@ -71,6 +71,12 @@ export interface QueuedExport {
   timestamp?: string;
   userName?: string;
   userSlug?: string;
+  /**
+   * The user's `is_athlete` when the reading was queued (#568). Only `true` is
+   * written; absent, including in files written before it existed, counts as
+   * not an athlete.
+   */
+  isAthlete?: boolean;
   /** ISO 8601, when the failure happened. Drives the age bound. */
   queuedAt: string;
   attempts: number;
@@ -242,6 +248,12 @@ function readQueue(path: string, now: number, report = false): QueueRead {
       pruned += 1;
       say(`Dropping a queued ${describeEntry(parsed)}: its ${MAX_ATTEMPTS} attempts are used up.`);
       continue;
+    }
+    // Only true is ever written. Anything else is a hand edit: the reading is
+    // still worth delivering, with the default factor rather than a guess.
+    if (parsed.isAthlete !== undefined && typeof parsed.isAthlete !== 'boolean') {
+      say(`Ignoring an invalid athlete flag on a queued ${describeEntry(parsed)}.`);
+      delete parsed.isAthlete;
     }
     entries.push(parsed);
   }
@@ -530,6 +542,7 @@ export async function flushQueue(
       ...(entry.timestamp ? { timestamp: new Date(entry.timestamp) } : {}),
       ...(entry.userName ? { userName: entry.userName } : {}),
       ...(entry.userSlug ? { userSlug: entry.userSlug } : {}),
+      ...(entry.isAthlete === true ? { isAthlete: true } : {}),
     };
 
     // The entry is already off disk (at-most-once, D014). A shutdown while it

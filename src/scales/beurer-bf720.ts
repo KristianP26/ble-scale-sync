@@ -31,8 +31,24 @@ const CHR_HEIGHT = uuid16(0x2a8e); // User Data Service 0x181C
 const CHR_VENDOR_USER_LIST = uuid16(0xfff2); // notify: one frame per user slot
 const CHR_VENDOR_ACTIVITY = uuid16(0xfff3); // read/write: activity level
 
+// The BF500 lays these out one characteristic lower, on service 0xFFFF (#566
+// log, openScale's BF500 profile): FFF1 (write, notify) is the user list and
+// FFF2 (read, write) the activity level, while its FFF3 is read-only and holds
+// the last raw weight. The old layout wrote the user-list query `00` into the
+// BF500's activity level on every connection.
+const CHR_BF500_USER_LIST = uuid16(0xfff1);
+const CHR_BF500_ACTIVITY = uuid16(0xfff2);
+// FFF7 tells the layouts apart: the #566 BF500 has it, the #229 BF788 does not,
+// and FFF1 alone cannot, since that BF788 has it too (without notify). A
+// heuristic from those two units, not a model id.
+const CHR_BF500_MARKER = uuid16(0xfff7);
+
+/** Which vendor characteristics carry the user list and the activity level. */
+type VendorLayout = 'bf500' | 'standard';
+
 interface ProfileField {
-  uuid: string;
+  /** The characteristic for the session's vendor layout. */
+  uuid(layout: VendorLayout): string;
   label: string;
   /** True when the value the scale returned is a real, usable value. */
   isSet(v: Buffer): boolean;
@@ -51,7 +67,7 @@ interface ProfileField {
  */
 const PROFILE_FIELDS: ProfileField[] = [
   {
-    uuid: CHR_DATE_OF_BIRTH,
+    uuid: () => CHR_DATE_OF_BIRTH,
     label: 'date of birth',
     // Erased flash reads back as 0xff, so 0xffff must not pass as a year.
     isSet: (v) => {
@@ -73,7 +89,7 @@ const PROFILE_FIELDS: ProfileField[] = [
     },
   },
   {
-    uuid: CHR_GENDER,
+    uuid: () => CHR_GENDER,
     label: 'gender',
     // Male is 0x00, so "non zero" would read a valid male profile as unset.
     // The cost is that a wiped scale returning 0x00 is indistinguishable from a
@@ -83,7 +99,7 @@ const PROFILE_FIELDS: ProfileField[] = [
     fromProfile: (p) => [p.gender === 'female' ? 1 : 0],
   },
   {
-    uuid: CHR_HEIGHT,
+    uuid: () => CHR_HEIGHT,
     label: 'height',
     // Bounded for the same reason as the birth year: 0xffff is erased flash,
     // not a 655 metre person.
@@ -98,7 +114,7 @@ const PROFILE_FIELDS: ProfileField[] = [
     },
   },
   {
-    uuid: CHR_VENDOR_ACTIVITY,
+    uuid: (layout) => (layout === 'bf500' ? CHR_BF500_ACTIVITY : CHR_VENDOR_ACTIVITY),
     label: 'activity level',
     isSet: (v) => v.length >= 1 && v[0] > 0 && v[0] < 0xff,
     // 0x03 is the value the reporter's own app had stored on this exact BF788
@@ -189,6 +205,16 @@ class Bf720Session {
   consentSent = false;
   /** Whether a reading was emitted this session (gates the session-end warning). */
   readingEmitted = false;
+  /** Vendor characteristic layout of the connected scale (FFF7 present: BF500). */
+  layout: VendorLayout = 'standard';
+  /** This session wrote Register New User (gates what its answer may start). */
+  registrationSent = false;
+  /**
+   * The slot the scale assigned to this session's registration. Its profile
+   * holds the scale's defaults, not anyone's data, so provisioning may
+   * overwrite every field of it.
+   */
+  registeredIndex: number | undefined;
 }
 
 /**
@@ -248,6 +274,8 @@ export class BeurerBf720Adapter implements ScaleAdapterCore, GattWiring, MultiCh
   private registerNewUser = false;
   /** users[].beurer_provision: write the profile into an empty scale (#229). */
   private provision = false;
+  /** users[].beurer_pin, for the consent to a slot registered in this session. */
+  private pin = 0;
   /**
    * Field labels already warned about, for the process lifetime. In continuous
    * mode a scale with a legitimately empty field would otherwise print the same
@@ -370,12 +398,23 @@ export class BeurerBf720Adapter implements ScaleAdapterCore, GattWiring, MultiCh
       );
     }
     const userIndex = ctx.scaleAuth?.userIndex ?? 1;
+    this.pin = pin;
 
     this.session += 1;
     this.ctx = ctx;
     this.userIndex = userIndex;
     this.registerNewUser = ctx.scaleAuth?.registerNewUser === true;
     this.provision = ctx.scaleAuth?.provision === true;
+    // Set on every connection: the adapter instance outlives the session.
+    this.s.registrationSent = false;
+    this.s.registeredIndex = undefined;
+    this.s.layout =
+      ctx.availableChars.has(CHR_BF500_MARKER) && ctx.availableChars.has(CHR_BF500_USER_LIST)
+        ? 'bf500'
+        : 'standard';
+    if (this.s.layout === 'bf500') {
+      bleLog.debug('Beurer BF720: BF500 vendor layout (FFF1 user list, FFF2 activity level)');
+    }
 
     await ctx.write(CHR_CURRENT_TIME, this.buildCurrentTime(), true);
 
@@ -383,7 +422,19 @@ export class BeurerBf720Adapter implements ScaleAdapterCore, GattWiring, MultiCh
     // the time write and the consent write, and the scale answers with one
     // frame per stored user (#229 capture). Purely informational for us, but it
     // keeps our sequence identical to the app's and names the slots in the log.
-    if (ctx.availableChars.has(CHR_VENDOR_USER_LIST)) {
+    if (this.s.layout === 'bf500') {
+      // FFF1 is not among the static bindings, which the other layout needs
+      // as they are. The query goes out only once the subscribe came back: on
+      // the BF500 a stray `00` must not land anywhere else. On the proxy
+      // transports a resolved subscribe does not prove the scale enabled the
+      // notification; the list is diagnostics only, so that is acceptable.
+      try {
+        await ctx.subscribe(CHR_BF500_USER_LIST);
+        await ctx.write(CHR_BF500_USER_LIST, [0x00], true);
+      } catch (err) {
+        bleLog.debug(`Beurer BF720: BF500 user-list query failed: ${String(err)}`);
+      }
+    } else if (ctx.availableChars.has(CHR_VENDOR_USER_LIST)) {
       try {
         await ctx.write(CHR_VENDOR_USER_LIST, [0x00], true);
       } catch (err) {
@@ -397,11 +448,18 @@ export class BeurerBf720Adapter implements ScaleAdapterCore, GattWiring, MultiCh
       // consent would fill the scale with orphans. The user turns it on once,
       // reads the assigned index out of the log, puts that in
       // `beurer_user_index`, and turns it off again.
-      await ctx.write(
-        CHR_USER_CONTROL_POINT,
-        [UCP_REGISTER_NEW_USER, pin & 0xff, (pin >> 8) & 0xff],
-        true,
-      );
+      // Before the write: the answer can arrive while it is still in flight.
+      this.s.registrationSent = true;
+      try {
+        await ctx.write(
+          CHR_USER_CONTROL_POINT,
+          [UCP_REGISTER_NEW_USER, pin & 0xff, (pin >> 8) & 0xff],
+          true,
+        );
+      } catch (err) {
+        this.s.registrationSent = false;
+        throw err;
+      }
       this.s.consentSent = true;
       bleLog.info(
         `Beurer BF720: registering a new user with consent code ${pin}. ` +
@@ -417,6 +475,25 @@ export class BeurerBf720Adapter implements ScaleAdapterCore, GattWiring, MultiCh
     );
     this.s.consentSent = true;
     bleLog.debug(`Beurer BF720: consent sent for user index ${userIndex}`);
+  }
+
+  /** Consent to the slot this session registered, so its profile can be written. */
+  private async consentToRegisteredSlot(session: number, index: number): Promise<void> {
+    const ctx = this.ctx;
+    if (!ctx || session !== this.session) return;
+    // A new question: the silence warning at the session end applies to it.
+    this.s.consentAnswered = false;
+    this.s.consentSent = true;
+    try {
+      await ctx.write(
+        CHR_USER_CONTROL_POINT,
+        [UCP_CONSENT, index & 0xff, this.pin & 0xff, (this.pin >> 8) & 0xff],
+        true,
+      );
+      bleLog.debug(`Beurer BF720: consent sent for the new user at index ${index}`);
+    } catch (err) {
+      bleLog.debug(`Beurer BF720: consent for the new user rejected: ${String(err)}`);
+    }
   }
 
   /**
@@ -439,16 +516,30 @@ export class BeurerBf720Adapter implements ScaleAdapterCore, GattWiring, MultiCh
       // capture, and on a sibling model one locked-down or read-only
       // characteristic must not cost us the increment below, which is the step
       // the scale actually waits for.
+      // Taken before the first await: onSessionStart replaces the session
+      // state, and a commit still running must keep its own scale's layout.
+      const layout = this.s.layout;
       const values = new Map<string, Buffer | number[]>();
       let provisioned = 0;
+      // A slot this session registered holds the scale's defaults, which look
+      // like a real profile on the #566 BF500, so "fill only what is empty"
+      // would keep them. Nobody's data is in it yet.
+      const fresh = this.provision && this.s.registeredIndex === this.userIndex;
+      if (fresh) {
+        bleLog.info(
+          `Beurer BF720: the new user at index ${this.userIndex} starts with the scale's ` +
+            'defaults; writing the profile from config.yaml',
+        );
+      }
       for (const field of PROFILE_FIELDS) {
-        if (!ctx.availableChars.has(field.uuid)) continue;
+        const uuid = field.uuid(layout);
+        if (!ctx.availableChars.has(uuid)) continue;
         if (session !== this.session) return;
         let stored: Buffer | null = null;
         try {
-          stored = await ctx.read(field.uuid);
+          stored = await ctx.read(uuid);
         } catch (err) {
-          bleLog.debug(`Beurer BF720: profile read ${field.uuid} rejected: ${String(err)}`);
+          bleLog.debug(`Beurer BF720: profile read ${uuid} rejected: ${String(err)}`);
           // Never write into a characteristic we were not allowed to read: an
           // unreadable field is not the same thing as an empty one.
           continue;
@@ -458,18 +549,21 @@ export class BeurerBf720Adapter implements ScaleAdapterCore, GattWiring, MultiCh
         // existed. Provisioning changes the BYTES, never whether the field is
         // committed: the scale waits for the full sequence, and dropping a write
         // on an install that never opted in would be an undeclared change.
-        if (stored.length > 0 && field.isSet(stored)) {
-          values.set(field.uuid, stored);
+        if (fresh) {
+          values.set(uuid, field.fromProfile(ctx.profile));
+          provisioned += 1;
+        } else if (stored.length > 0 && field.isSet(stored)) {
+          values.set(uuid, stored);
         } else if (this.provision) {
           const filled = field.fromProfile(ctx.profile);
-          values.set(field.uuid, filled);
+          values.set(uuid, filled);
           provisioned += 1;
           bleLog.info(
             `Beurer BF720: the scale has no stored ${field.label} for user ` +
               `${this.userIndex}; writing the value from config.yaml [${hex(filled)}]`,
           );
         } else {
-          values.set(field.uuid, stored);
+          values.set(uuid, stored);
           this.warnUnsetFieldOnce(field.label);
         }
       }
@@ -501,13 +595,13 @@ export class BeurerBf720Adapter implements ScaleAdapterCore, GattWiring, MultiCh
       }
       // "0 from config" reads like a failure to anyone who set
       // beurer_provision expecting their values to land, so say why it is zero.
-      // Config is only ever written into a field the scale reports as unset;
-      // there is no overwrite, and a factory reset is the only way to change a
-      // record the scale already holds (#335).
+      // Config is only written into a field the scale reports as unset, or
+      // into a slot registered in this session; any other record the scale
+      // holds changes only with a factory reset (#335) or a new registration.
       const provisionedNote =
         provisioned === 0 && this.provision
           ? '0 from config (every field was already populated on the scale; ' +
-            'a factory reset is the only way to change them)'
+            'a factory reset or a new user registered with provisioning on changes them)'
           : `${provisioned} from config`;
       bleLog.debug(
         `Beurer BF720: user profile committed (${written}/${values.size} characteristics ` +
@@ -575,8 +669,13 @@ export class BeurerBf720Adapter implements ScaleAdapterCore, GattWiring, MultiCh
    * the scale was previously paired with can be correct, and the bare
    * USER_NOT_AUTHORIZED warning sends people hunting for the right PIN.
    */
-  private reportEmptyUserList(): void {
+  private reportEmptyUserList(sessionEnd = false): void {
     if (this.s.emptyListReported || !this.s.userListAnswered || this.s.userSlotsSeen > 0) return;
+    // The list can answer before the consent does (the BF500 is asked right
+    // after its FFF1 subscribe). Until the consent is answered it is not known
+    // whether the code works, so the advice waits for that answer, or for the
+    // end of a session in which the consent was never answered.
+    if (!this.s.consentAnswered && !sessionEnd) return;
     // A scale that accepted the consent code is working. Telling that user to
     // switch to beurer_pin 0 would break a setup that reads fine today.
     //
@@ -625,7 +724,8 @@ export class BeurerBf720Adapter implements ScaleAdapterCore, GattWiring, MultiCh
       this.handleUcpResponse(data);
       return null;
     }
-    if (charUuid === CHR_VENDOR_USER_LIST) {
+    const userList = this.s.layout === 'bf500' ? CHR_BF500_USER_LIST : CHR_VENDOR_USER_LIST;
+    if (charUuid === userList) {
       this.handleUserListFrame(data);
       return null;
     }
@@ -675,6 +775,17 @@ export class BeurerBf720Adapter implements ScaleAdapterCore, GattWiring, MultiCh
           `Set 'users[].beurer_user_index: ${assigned ?? '<index>'}' and turn ` +
           "'beurer_register_new_user' back off, or the next run registers another one.",
       );
+      if (assigned != null && this.s.registrationSent) {
+        // Registering does not grant access to the new slot's User Data: the
+        // BF500 needed a consent for it before the profile writes landed (PR
+        // #482, BF500 fw 1.13). Its answer starts the profile sync.
+        this.s.registeredIndex = assigned;
+        // The slot exists now, so an empty user list from before it does not
+        // mean the scale has no profiles.
+        this.s.emptyListReported = true;
+        void this.consentToRegisteredSlot(this.session, assigned);
+        return;
+      }
       this.s.consentAccepted = true;
       void this.syncUserProfile(this.session);
       return;
@@ -744,6 +855,7 @@ export class BeurerBf720Adapter implements ScaleAdapterCore, GattWiring, MultiCh
     // Only when nothing was emitted at all. cachedComp is reset by every zeroed
     // composition stub, so testing it alone would fire on a successful session
     // that happened to end with a stub.
+    this.reportEmptyUserList(true);
     if (!this.s.readingEmitted && this.s.cachedWeight > 0) {
       bleLog.warn(
         `Beurer BF720: the session ended with a weight (${this.s.cachedWeight.toFixed(2)} kg) ` +

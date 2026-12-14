@@ -246,6 +246,7 @@ describe('processReading: single-user', () => {
       userSlug: 'dad',
       weightUnit: 'kg',
       timestamp: expect.any(Date),
+      isAthlete: false,
     });
   });
 
@@ -1372,6 +1373,25 @@ describe('failed exports are queued for a later cycle (#412)', () => {
     expect(queued.userSlug).toBe(dad.slug);
     expect(queued.lastError).toBe('target down');
     expect(queued.payload.weight).toBe(80);
+  });
+
+  it("queues the user's athlete flag, so a retry estimates with the same factor (#568)", async () => {
+    vi.mocked(dispatchExports).mockImplementationOnce(
+      withAttempts({
+        success: false,
+        details: [{ name: 'garmin', ok: false, error: 'target down' }],
+      }),
+    );
+    const athlete: UserConfig = { ...dad, is_athlete: true };
+    const ctx = makeCtx([athlete], { exportQueuePath: queuePath });
+
+    await processReading(ctx, rawReading(), {
+      singleUserExporters: [exporterNamed('garmin', true)],
+    });
+
+    expect(vi.mocked(dispatchExports).mock.calls[0][2]?.isAthlete).toBe(true);
+    const lines = fs.readFileSync(queuePath, 'utf-8').trim().split(String.fromCharCode(10));
+    expect(JSON.parse(lines[0]).isAthlete).toBe(true);
   });
 
   it('does not queue an exporter that cannot record a past reading', async () => {

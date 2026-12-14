@@ -9,7 +9,7 @@ import {
   noEstimateNote,
   type ScaleBodyComp,
 } from '../body-comp-helpers.js';
-import { BMI_MATCH_TOLERANCE, LIVE_MATCH_WEIGHT_KG } from './constants.js';
+import { BMI_MATCH_TOLERANCE, EXT20_RESULT_MIN_MS, LIVE_MATCH_WEIGHT_KG } from './constants.js';
 import { buildUserProfileFrame, type EightResult, type VaComposition } from './frames.js';
 
 /*
@@ -60,6 +60,14 @@ export interface ScaleCompositionPin {
    */
   liveWeightAfterVisit?: number | null;
   /**
+   * The 20-byte dialect's milliseconds from the scale accepting the profile
+   * to its 0xB1 (the first part of a split one); null without an acceptance.
+   * Without a live frame after the acceptance, a 0xB1 EXT20_RESULT_MIN_MS or
+   * more after it counts as measured in this session (#501). Absent on the
+   * 19-byte dialect.
+   */
+  resultAfterVisitMs?: number | null;
+  /**
    * The 20-byte dialect's pin (#331): the 0xB1's skeletal muscle percentage
    * ([70..71]) goes out with an accepted set, and only inside the band
    * buildPayload keeps it to (#497). On one CS10E it matched the vendor app.
@@ -76,7 +84,13 @@ export interface ScaleCompositionPin {
  */
 export type ScaleCompositionContext = Pick<
   ScaleCompositionPin,
-  'visit' | 'reply' | 'valueType' | 'measuredAfterVisit' | 'liveWeightAfterVisit' | 'a4PreludeSent'
+  | 'visit'
+  | 'reply'
+  | 'valueType'
+  | 'measuredAfterVisit'
+  | 'liveWeightAfterVisit'
+  | 'resultAfterVisitMs'
+  | 'a4PreludeSent'
 >;
 
 /** How far the 0xB1's lean mass and body fat may sum from 100 % (two 0.1 roundings). */
@@ -99,7 +113,9 @@ const LEAN_FAT_SUM_TOLERANCE = 0.2 + 1e-9;
  * session that sent the `qn_a4_prelude` frames overwrote the slot's stored
  * segment values with someone else's, which the scale corrects its channels
  * with, so it is never used there. On the 20-byte dialect also see
- * `requiresAlgorithmOption`.
+ * `requiresAlgorithmOption`; there a 0xB1 with no live frame before it counts
+ * as measured when it came EXT20_RESULT_MIN_MS or more after the acceptance
+ * (`resultAfterVisitMs`, #501).
  */
 function scaleCompositionRejection(pin: ScaleCompositionPin, profile: UserProfile): string | null {
   const { visit, reply, result, composition } = pin;
@@ -109,14 +125,23 @@ function scaleCompositionRejection(pin: ScaleCompositionPin, profile: UserProfil
   }
   if (!reply) return 'the scale did not answer the profile frame';
   if (!reply.ok || reply.slot !== visit.slot) return 'the scale did not accept the profile';
-  if (!pin.measuredAfterVisit) {
+  if (!pin.measuredAfterVisit && pin.requiresAlgorithmOption) {
+    const resultMs = pin.resultAfterVisitMs ?? null;
+    if (resultMs === null) return 'the scale sent no live weight after it accepted the profile';
+    if (!Number.isFinite(resultMs) || resultMs < EXT20_RESULT_MIN_MS) {
+      return (
+        `the scale sent its result ${seconds(resultMs)} after it accepted the profile, ` +
+        'with no live weight in between, so it most likely measured before that'
+      );
+    }
+  } else if (!pin.measuredAfterVisit) {
     const answerMs = pin.answerAfterVisitMs ?? null;
     return answerMs === null
       ? 'the scale sent no live weight after it accepted the profile'
       : `the scale answered ${seconds(answerMs)} after it accepted the ` +
           'profile, with no live weight in between, so it most likely measured before that';
   }
-  if (pin.requiresAlgorithmOption) {
+  if (pin.requiresAlgorithmOption && pin.measuredAfterVisit) {
     // The scale streams its stable live frame just before the 0xB1, so a
     // result of this weigh-in carries that frame's weight; a 0xB1 replayed
     // after a reconnect follows the live frames of another weigh-in, or none.

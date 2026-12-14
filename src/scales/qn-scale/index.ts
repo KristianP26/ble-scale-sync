@@ -888,7 +888,10 @@ export class QnScaleAdapter
     if (!hasValidSumChecksum(data)) return;
     this.s.visitReply = { slot: data[3], ok: data[4] === 0x01 };
     this.s.answerVisit();
-    if (this.s.visitReply.ok && this.s.visitAcceptedAtMs === null) {
+    // Timed from the acceptance of the profile frame's slot: an acceptance for
+    // another slot is no acceptance of it, so the timing checks would count
+    // from too early (#331, #501).
+    if (this.s.visitAccepted && this.s.visitAcceptedAtMs === null) {
       this.s.visitAcceptedAtMs = Date.now();
     }
     bleLog.debug(

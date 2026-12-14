@@ -42,6 +42,13 @@ export interface ExportContext {
    * longer means "historical", because live readings carry one too.
    */
   historical?: boolean;
+  /**
+   * The user's `is_athlete`, for an exporter that estimates a value from the
+   * payload with the athlete factor (Garmin's skeletal muscle, #568). The
+   * retry queue stores it with the entry, so a redelivery estimates the same
+   * value as the first attempt; absent counts as not an athlete.
+   */
+  isAthlete?: boolean;
   /** Outcome of the other exporters; only set for exporters with `reportsExports`. */
   exportResults?: ExportResultDetail[];
 }

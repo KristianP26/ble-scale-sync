@@ -170,6 +170,31 @@ describe('export retry queue (#412)', () => {
     );
   });
 
+  it('hands a redelivery the athlete flag the entry was queued with (#568)', async () => {
+    saveQueue(file, [entry({ isAthlete: true }), entry()]);
+    const garmin = fakeExporter('garmin', async () => ({ success: true }));
+
+    await flushQueue(file, lookupIn(garmin), NOW);
+
+    const calls = (garmin.export as unknown as { mock: { calls: unknown[][] } }).mock.calls;
+    expect((calls[0][1] as { isAthlete?: boolean }).isAthlete).toBe(true);
+    // An entry from before the flag existed counts as not an athlete.
+    expect((calls[1][1] as { isAthlete?: boolean }).isAthlete).toBeUndefined();
+  });
+
+  it('delivers an entry with an invalid athlete flag as not an athlete', async () => {
+    fs.writeFileSync(file, `${JSON.stringify({ ...entry(), isAthlete: 'true' })}\n`);
+    const garmin = fakeExporter('garmin', async () => ({ success: true }));
+
+    const result = await flushQueue(file, lookupIn(garmin), NOW);
+
+    expect(result.delivered).toBe(1);
+    const calls = (garmin.export as unknown as { mock: { calls: unknown[][] } }).mock.calls;
+    expect((calls[0][1] as { isAthlete?: unknown }).isAthlete).toBeUndefined();
+    const warned = vi.mocked(console.warn).mock.calls.flat().join(' ');
+    expect(warned).toContain('Ignoring an invalid athlete flag');
+  });
+
   it('keeps a failed entry with its attempt count raised', async () => {
     saveQueue(file, [entry()]);
     const garmin = fakeExporter('garmin', async () => ({ success: false, error: 'still down' }));
