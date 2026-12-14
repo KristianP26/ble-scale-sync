@@ -4,6 +4,25 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.45.0](https://github.com/KristianP26/ble-scale-sync/compare/v1.44.0...v1.45.0) (2026-12-14)
+
+
+### Added
+
+* **export:** pass the user's athlete flag to exporters and the retry queue ([06ac3f7](https://github.com/KristianP26/ble-scale-sync/commit/06ac3f7d6f8da71a5ef7f7d666aa4ba6e541a9a6)), closes [#568](https://github.com/KristianP26/ble-scale-sync/issues/568)
+* **qn:** use the 20-byte scale's composition without a live frame when its result comes late ([702cb9a](https://github.com/KristianP26/ble-scale-sync/commit/702cb9ae50c5e2a269e8af43c4e2ac6443fb822b)), closes [#501](https://github.com/KristianP26/ble-scale-sync/issues/501)
+
+
+### Fixed
+
+* **beurer:** give the empty user-list advice only after the consent answer ([7214ef2](https://github.com/KristianP26/ble-scale-sync/commit/7214ef2f47d9f8b0bcf64cc65affa2eb95f48c53)), closes [#566](https://github.com/KristianP26/ble-scale-sync/issues/566)
+* **beurer:** use the BF500 vendor layout for the user list and activity level ([e055ade](https://github.com/KristianP26/ble-scale-sync/commit/e055ade36280064cd135d83c9876cbc179b95ef8)), closes [#566](https://github.com/KristianP26/ble-scale-sync/issues/566)
+* **beurer:** write the config profile into a slot registered in the same session ([cf6c00d](https://github.com/KristianP26/ble-scale-sync/commit/cf6c00d06125df3167ad4539ed56e13890bbb990)), closes [#566](https://github.com/KristianP26/ble-scale-sync/issues/566)
+* **garmin:** send skeletal muscle as Garmin's muscle mass ([c60a6b5](https://github.com/KristianP26/ble-scale-sync/commit/c60a6b513fa28f27cdb15b24e4099f22592b8ecb)), closes [#568](https://github.com/KristianP26/ble-scale-sync/issues/568)
+* **medisana:** enable indications on 0x8A82 like openScale ([b55eb8c](https://github.com/KristianP26/ble-scale-sync/commit/b55eb8c3ecc947f52aba1d7c253eb6e7912761d7)), closes [#562](https://github.com/KristianP26/ble-scale-sync/issues/562)
+* **qn:** time the profile acceptance from the profile frame's slot ([bd0b0ff](https://github.com/KristianP26/ble-scale-sync/commit/bd0b0ffd91c233736bff7d8aea92ea090aa3f3f5)), closes [#501](https://github.com/KristianP26/ble-scale-sync/issues/501)
+* **renpho:** place the ES-WBE28 clock from its Current Time before the first frame ([01abc35](https://github.com/KristianP26/ble-scale-sync/commit/01abc35765aa356e36c72c62c70908126517e885)), closes [#569](https://github.com/KristianP26/ble-scale-sync/issues/569)
+
 ## [1.44.0](https://github.com/KristianP26/ble-scale-sync/compare/v1.43.0...v1.44.0) (2026-12-07)
 
 
