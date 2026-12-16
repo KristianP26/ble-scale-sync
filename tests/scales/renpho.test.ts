@@ -965,6 +965,138 @@ describe('RenphoScaleAdapter', () => {
       }));
   });
 
+  describe('scale clock off both UTC and local time (#569)', () => {
+    const CHR_CURRENT_TIME = uuid16(0x2a2b);
+    const WITH_CTS = new Set([...ALL_CHARS, CHR_CURRENT_TIME]);
+    /** The #569 log of 2026-12-15: Current Time 2026-12-15 16:58:00, read at 16:28:13.872Z. */
+    const CTS_SKEWED = hex('ea070c0f103a00020000');
+    const READ_AT = Date.UTC(2026, 11, 15, 16, 28, 13, 872);
+    /** The final frame that followed it, stamped 16:58:02 on the same clock. */
+    const FINAL_SKEWED = hex('2e7f06ea070c0f103a02aaf000ba00');
+    /** How far the clock's fields, read as UTC, ran ahead of the host. */
+    const SKEW = Date.UTC(2026, 11, 15, 16, 58, 0) - READ_AT;
+
+    /** FINAL_SKEWED with another stamp: [hour, minute, second] on 2026-12-15. */
+    const finalAt = (h: number, m: number, s: number): Buffer => {
+      const f = Buffer.from(FINAL_SKEWED);
+      f[7] = h;
+      f[8] = m;
+      f[9] = s;
+      return f;
+    };
+
+    async function connected(cts = CTS_SKEWED): Promise<RenphoScaleAdapter> {
+      const a = makeAdapter();
+      await a.onConnected(makeCtx({ availableChars: WITH_CTS, read: vi.fn(async () => cts) }));
+      return a;
+    }
+
+    function inBerlin<T>(fn: () => Promise<T>): Promise<T> {
+      const saved = process.env.TZ;
+      process.env.TZ = 'Europe/Berlin';
+      vi.useFakeTimers({ now: READ_AT });
+      return fn().finally(() => {
+        vi.useRealTimers();
+        if (saved === undefined) delete process.env.TZ;
+        else process.env.TZ = saved;
+      });
+    }
+
+    it('dates the final frame by the clock offset as live', () =>
+      inBerlin(async () => {
+        const a = await connected();
+        vi.setSystemTime(Date.UTC(2026, 11, 15, 16, 28, 16, 840));
+        const reading = a.parseCharNotification(CHR_WEIGHT, FINAL_SKEWED);
+        expect(reading!.timestamp!.getTime()).toBe(Date.UTC(2026, 11, 15, 16, 28, 15, 872));
+        expect(isHistoricalReading(reading!)).toBe(false);
+      }));
+
+    it('logs the offset it dates the session by', () =>
+      inBerlin(async () => {
+        const debug = vi.spyOn(bleLog, 'debug').mockImplementation(() => {});
+        try {
+          await connected();
+          expect(
+            debug.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('Current Time')),
+          ).toEqual([
+            'Renpho ES-WBE28: Current Time ea070c0f103a00020000 fits neither UTC nor local time ' +
+              "(+1786 s from now read as UTC, -1814 s as local time); dating this session's " +
+              "stamps by the scale clock's offset",
+          ]);
+        } finally {
+          debug.mockRestore();
+        }
+      }));
+
+    it('keeps an older stamp a stored record, moved by the offset', () =>
+      inBerlin(async () => {
+        const a = await connected();
+        const reading = a.parseCharNotification(CHR_WEIGHT, finalAt(16, 0, 0));
+        expect(reading!.timestamp!.getTime()).toBe(Date.UTC(2026, 11, 15, 16, 0, 0) - SKEW);
+        expect(isHistoricalReading(reading!)).toBe(true);
+      }));
+
+    it('reads a stamp the offset moves into the future as local time', () =>
+      inBerlin(async () => {
+        // 17:00:00 is two minutes ahead of the clock's 16:58, so the offset does not hold for it.
+        const a = await connected();
+        const reading = a.parseCharNotification(CHR_WEIGHT, finalAt(17, 0, 0));
+        expect(reading!.timestamp!.getTime()).toBe(Date.UTC(2026, 11, 15, 16, 0, 0));
+        expect(isHistoricalReading(reading!)).toBe(true);
+      }));
+
+    it('does not let a live frame place a clock over the offset', () =>
+      inBerlin(async () => {
+        const a = await connected();
+        // A 0x4E stamped on Berlin time a few seconds ahead would place local time.
+        const live = finalAt(17, 28, 20);
+        live[0] = 0x4e;
+        a.parseCharNotification(CHR_WEIGHT, live);
+        const reading = a.parseCharNotification(CHR_WEIGHT, FINAL_SKEWED);
+        expect(reading!.timestamp!.getTime()).toBe(Date.UTC(2026, 11, 15, 16, 58, 2) - SKEW);
+      }));
+
+    it('dates by an offset behind the host as well', () =>
+      inBerlin(async () => {
+        // Current Time 15:58:00: 30 min behind UTC, 90 min behind Berlin.
+        const a = await connected(hex('ea070c0f0f3a00020000'));
+        const reading = a.parseCharNotification(CHR_WEIGHT, finalAt(15, 58, 2));
+        expect(reading!.timestamp!.getTime()).toBe(Date.UTC(2026, 11, 15, 16, 28, 15, 872));
+        expect(isHistoricalReading(reading!)).toBe(false);
+      }));
+
+    it('dates by the offset of a clock that was never set', () =>
+      inBerlin(async () => {
+        // Current Time 2000-01-01 00:00:00 and a stamp two seconds later on that clock.
+        const a = await connected(hex('d0070101000000060000'));
+        const unset = Buffer.from(FINAL_SKEWED);
+        unset.set([0xd0, 0x07, 1, 1, 0, 0, 2], 3);
+        const reading = a.parseCharNotification(CHR_WEIGHT, unset);
+        expect(reading!.timestamp!.getTime()).toBe(Date.UTC(2026, 11, 15, 16, 28, 15, 872));
+      }));
+
+    it('dates the weigh-in by the first 0x2A9C packet when the weight frame has no time', () =>
+      inBerlin(async () => {
+        const a = await connected();
+        // The captured final frame without its Date Time (flags bit 1 cleared), derived.
+        a.parseCharNotification(CHR_WEIGHT, hex('2c7f06aaf000ba00'));
+        const reading = a.parseCharNotification(
+          CHR_BODYCOMP,
+          hex('7e53c600ea070c0f103a02aa12070602f2043605'),
+        );
+        expect(reading!.timestamp!.getTime()).toBe(Date.UTC(2026, 11, 15, 16, 28, 15, 872));
+        expect(isHistoricalReading(reading!)).toBe(false);
+      }));
+
+    it('drops the offset with the session', () =>
+      inBerlin(async () => {
+        const a = await connected();
+        a.onSessionStart();
+        const reading = a.parseCharNotification(CHR_WEIGHT, FINAL_SKEWED);
+        expect(reading!.timestamp!.getTime()).toBe(Date.UTC(2026, 11, 15, 15, 58, 2));
+      }));
+  });
+
   describe('computeMetrics()', () => {
     it('uses impedance (BIA) for body fat when present', () => {
       const a = makeAdapter();
