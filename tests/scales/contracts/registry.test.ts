@@ -45,6 +45,7 @@ const HOOKS = [
   'buildAck',
   'parseCharNotification',
   'parseBroadcast',
+  'isBroadcastFrame',
   'parseLiveBroadcast',
   'parseServiceData',
   'isFinal',

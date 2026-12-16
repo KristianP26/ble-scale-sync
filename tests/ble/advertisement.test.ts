@@ -165,6 +165,57 @@ describe('evaluateAdvertisement', () => {
     const d = evaluateAdvertisement(adapter, MFG(0, 0), { waitForBroadcast: false });
     expect(d).toEqual({ kind: 'none' });
   });
+
+  describe('isBroadcastFrame (#569)', () => {
+    it('connects when the adapter says the manufacturer data is not a broadcast frame', () => {
+      const adapter = baseAdapter({
+        charNotifyUuid: 'fff4',
+        parseBroadcast: () => null,
+        isBroadcastFrame: () => false,
+      });
+      expect(evaluateAdvertisement(adapter, MFG(0, 0))).toEqual({ kind: 'gatt' });
+    });
+
+    it('waits when the adapter says it is a broadcast frame that holds no reading yet', () => {
+      const adapter = baseAdapter({
+        charNotifyUuid: 'fff4',
+        parseBroadcast: () => null,
+        isBroadcastFrame: () => true,
+      });
+      expect(evaluateAdvertisement(adapter, MFG(0, 0))).toEqual({ kind: 'wait' });
+    });
+
+    it('waits for any manufacturer data when the adapter has no such hook', () => {
+      const adapter = baseAdapter({ charNotifyUuid: 'fff4', parseBroadcast: () => null });
+      expect(adapter.isBroadcastFrame).toBeUndefined();
+      expect(evaluateAdvertisement(adapter, MFG(0, 0))).toEqual({ kind: 'wait' });
+    });
+
+    it('hands the hook the manufacturer data without the company id', () => {
+      const isBroadcastFrame = vi.fn(() => false);
+      const adapter = baseAdapter({
+        charNotifyUuid: 'fff4',
+        parseBroadcast: () => null,
+        isBroadcastFrame,
+      });
+      evaluateAdvertisement(adapter, MFG(0, 0));
+      expect(isBroadcastFrame).toHaveBeenCalledWith(encode(0, 0));
+    });
+
+    it('still counts service data as a broadcast source when the hook declines the manufacturer data', () => {
+      const adapter = baseAdapter({
+        charNotifyUuid: 'fff4',
+        parseBroadcast: () => null,
+        parseServiceData: () => null,
+        isBroadcastFrame: () => false,
+      });
+      const info: BleDeviceInfo = {
+        ...MFG(0, 0),
+        serviceData: [{ uuid: '181b', data: encode(0, 0) }],
+      };
+      expect(evaluateAdvertisement(adapter, info)).toEqual({ kind: 'wait' });
+    });
+  });
 });
 
 const sharedAdapter = baseAdapter({});

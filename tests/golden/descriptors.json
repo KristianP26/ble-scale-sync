@@ -141,6 +141,7 @@
       "onSessionEnd",
       "parseCharNotification",
       "parseBroadcast",
+      "isBroadcastFrame",
       "isFinal",
       "isCompositionPending",
       "dedupMark",

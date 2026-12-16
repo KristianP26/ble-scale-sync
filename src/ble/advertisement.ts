@@ -25,11 +25,13 @@ import { escapeForLog } from '../utils/escape.js';
  * GATT entirely, so GATT-only QN scales (which advertise just a name + service
  * UUID, no manufacturer data) were matched and then silently dropped.
  *
- * Known limitation (Option B): any `manufacturerData` counts as a broadcast
- * source even if `parseBroadcast` would reject it. A QN scale advertising
- * non-AABB manufacturer data would therefore be gated to "wait" — this matches
- * the pre-#201 behaviour, so it is no regression. GATT-only QN scales
- * advertise no manufacturer data at all, so they are unaffected. The
+ * Manufacturer data counts as a broadcast source even if `parseBroadcast` would
+ * reject it (an unsettled frame is not the last one), unless the adapter says
+ * through `isBroadcastFrame` that the data is not the format it reads. QN uses
+ * that: its AABB frames are broadcast, but a QN scale that advertises other
+ * manufacturer data (the 17 byte frame of #569, Physiq #463) is GATT-only and
+ * must connect instead of waiting for a broadcast that never comes. GATT-only
+ * QN scales that advertise no manufacturer data at all are unaffected. The
  * esphome-proxy *watcher* intentionally does not use this helper: its
  * per-advertisement stream GATT-connects such devices instead (QN Elis 1).
  */
@@ -42,7 +44,11 @@ export function hasParseableBroadcastSource(adapter: ScaleAdapter, info: BleDevi
   // forever and the GATT path would never run. Here the parse must actually
   // succeed.
   const forced = isForced(adapter);
-  if (adapter.parseBroadcast && info.manufacturerData) {
+  if (
+    adapter.parseBroadcast &&
+    info.manufacturerData &&
+    (adapter.isBroadcastFrame?.(info.manufacturerData.data) ?? true)
+  ) {
     if (!forced) return true;
     if (adapter.parseBroadcast(info.manufacturerData.data) !== null) return true;
   }

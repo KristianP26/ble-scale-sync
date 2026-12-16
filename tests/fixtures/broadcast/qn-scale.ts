@@ -34,9 +34,18 @@ export const adverts: AdvertFixture = {
       source:
         '#463 Physiq advert of 2026-10-19 16:38 (ADVERT_1019 in qn-scale.test.ts), the MAC it ' +
         'echoes at [5..10] rewritten to the fake one; name and service assumed: not AABB, so ' +
-        'the watcher waits on it',
+        'there is no broadcast to wait for and the transports connect',
       device: { ...QN, serviceUuids: ['fff0'] },
       adverts: [{ atMs: 0, mfr: [0xffff, '08140100030100000000026108020015'] }],
+    },
+    'qn-renpho-sig-named-569': {
+      provenance: 'derived',
+      source:
+        'Advert line of the #569 log of 2026-12-13 18:44:47 (name QN-Scale, service 0x181d, 17 ' +
+        'bytes under 0xffff): the scale address echoed at [9..14] is the fake one here, every ' +
+        'other byte as logged. Not AABB, so the transports connect',
+      device: { ...QN, serviceUuids: ['181d'] },
+      adverts: [{ atMs: 0, mfr: [0xffff, '02d308020009060000' + '010000000002' + '0008'] }],
     },
   },
 };

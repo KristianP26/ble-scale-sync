@@ -23,6 +23,9 @@ import { katchRounding, splitB1 } from '../fixtures/qn/frames.js';
 import { INFO_530, session as session530 } from '../fixtures/qn/cs10k-530.js';
 import { FAKE_ADDRESS, freshAdapter, replaySession } from '../helpers/replay/session.js';
 import type { Trace } from '../helpers/replay/trace.js';
+import { evaluateAdvertisement } from '../../src/ble/advertisement.js';
+import { ADVERT_501 } from '../fixtures/qn/cs10g-501.js';
+import { ADVERT_569, MSD_569 } from '../helpers/renpho-a-r003.js';
 import { session as noInfoSession } from '../fixtures/qn/no-info.js';
 import { session as graceSession } from '../fixtures/qn/es26m-213-grace.js';
 import {
@@ -1630,6 +1633,41 @@ describe('QnScaleAdapter', () => {
       const buf = makeBroadcast(70, true);
       buf[0] = 0x00;
       expect(adapter.parseBroadcast(buf)).toBeNull();
+    });
+  });
+
+  // The transports ask this to choose between waiting for a broadcast and
+  // connecting. Only AABB data is a broadcast; the #569 scale and the Physiq
+  // of #463 advertise manufacturer data a QN session never reads a weight from.
+  describe('isBroadcastFrame() (#569)', () => {
+    const adapter = makeAdapter();
+
+    it.each([
+      ['a stable AABB frame', makeBroadcast(72.5, true), true],
+      ['an unsettled AABB frame', makeBroadcast(72.5, false), true],
+      ['an AABB frame of exactly 19 bytes', makeBroadcast(72.5, true).subarray(0, 19), true],
+      ['an AABB frame one byte short', makeBroadcast(72.5, true).subarray(0, 18), false],
+      ['the 17 bytes of the #569 scale', MSD_569, false],
+      ['the 17 bytes of the CS10G of #501', ADVERT_501.manufacturerData.data, false],
+      ['the Physiq advertisement of #463', ADVERT_1019.data, false],
+      ['the magic header in the wrong order', Buffer.from('bbaa'.padEnd(46, '0'), 'hex'), false],
+    ])('%s', (_label, data, expected) => {
+      expect(adapter.isBroadcastFrame(data)).toBe(expected);
+    });
+
+    it('lets the named #569 advertisement connect instead of wait', () => {
+      const named = { ...ADVERT_569, localName: 'QN-Scale' };
+      expect(evaluateAdvertisement(adapter, named)).toEqual({ kind: 'gatt' });
+    });
+
+    it('keeps waiting on an unsettled AABB frame and completes a stable one', () => {
+      const unsettled = evaluateAdvertisement(
+        adapter,
+        mockBroadcastDevice(makeBroadcast(72.5, false)),
+      );
+      expect(unsettled).toEqual({ kind: 'wait' });
+      const stable = evaluateAdvertisement(adapter, mockBroadcastDevice(makeBroadcast(72.5, true)));
+      expect(stable.kind).toBe('complete');
     });
   });
 

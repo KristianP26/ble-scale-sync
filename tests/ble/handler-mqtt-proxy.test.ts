@@ -22,7 +22,7 @@ import {
   MI2_LIGHT_STABLE,
   MI2_WEIGH_IN,
 } from '../helpers/mi-scale-2-422.js';
-import { AR003_ADDRESS, AR003_MSD, ar003MqttChars } from '../helpers/renpho-a-r003.js';
+import { AR003_ADDRESS, AR003_MSD, MSD_569, ar003MqttChars } from '../helpers/renpho-a-r003.js';
 
 // Suppress log output during tests
 vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -3367,6 +3367,60 @@ describe('handler-mqtt-proxy', () => {
       infoSpy.mockRestore();
       // An own property over the prototype method; deleting it restores the lookup.
       delete renpho.onConnected;
+      mockClient.publishAsync = origPublish;
+      await watcher.stop();
+    });
+
+    // #569: a QN scale advertising 17 bytes of manufacturer data that are not an
+    // AABB frame. QN declares parseBroadcast, so without isBroadcastFrame the
+    // advertisement counted as a broadcast source, the decision was "wait" and
+    // the connect never went out.
+    it('host-initiated GATT connects to a QN scale whose manufacturer data is not AABB (#569)', async () => {
+      const infoSpy = vi.spyOn(bleLog, 'info').mockImplementation(() => {});
+      const qn = realAdapters.find((a) => a.name === 'QN Scale')!;
+      const onConnected = vi.fn(async () => {});
+      qn.onConnected = onConnected;
+      const watcher = new ReadingWatcher(
+        { ...MQTT_PROXY_CONFIG, auto_connect: false },
+        [...realAdapters],
+        undefined,
+        PROFILE,
+      );
+      await watcher.start();
+
+      const origPublish = mockClient.publishAsync;
+      mockClient.publishAsync = vi.fn(async (topic: string, payload?: string | Buffer) => {
+        if (topic === `${PREFIX}/connect`) {
+          queueMicrotask(() =>
+            mockClient._simulateMessage(
+              `${PREFIX}/connected`,
+              JSON.stringify({ address: AR003_ADDRESS, chars: ar003MqttChars() }),
+            ),
+          );
+        }
+        return origPublish(topic, payload);
+      });
+
+      mockClient._simulateMessage(
+        `${PREFIX}/scan/results`,
+        JSON.stringify([
+          {
+            address: AR003_ADDRESS,
+            name: 'QN-Scale',
+            rssi: -60,
+            services: ['181d'],
+            manufacturer_id: 0xffff,
+            manufacturer_data: MSD_569.toString('hex'),
+          },
+        ]),
+      );
+      await new Promise((r) => setTimeout(r, 80));
+
+      const info = infoSpy.mock.calls.map((c) => String(c[0]));
+      expect(info).toContain(`Connecting via GATT proxy to QN Scale (${AR003_ADDRESS})...`);
+      expect(onConnected).toHaveBeenCalledTimes(1);
+      infoSpy.mockRestore();
+      delete qn.onConnected;
       mockClient.publishAsync = origPublish;
       await watcher.stop();
     });

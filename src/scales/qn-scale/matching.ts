@@ -9,6 +9,7 @@
 import type { BleDeviceInfo, ConnectionContext } from '../../interfaces/scale-adapter.js';
 import { uuid16 } from '../body-comp-helpers.js';
 import { bleLog } from '../../ble/types.js';
+import { isQnBroadcastFrame } from './broadcast.js';
 import {
   CHR_AE01,
   CHR_AE02,
@@ -74,7 +75,7 @@ export function qnMatches(device: BleDeviceInfo): boolean {
   // AABB broadcast protocol (0xFFFF company ID + 0xAABB magic header)
   if (device.manufacturerData) {
     const { id, data } = device.manufacturerData;
-    if (id === 0xffff && data.length >= 19 && data[0] === 0xaa && data[1] === 0xbb) {
+    if (id === 0xffff && isQnBroadcastFrame(data)) {
       return true;
     }
   }

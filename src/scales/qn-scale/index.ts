@@ -75,7 +75,7 @@ import {
   type StoredRecord,
 } from './frames.js';
 import { QN_NAMES, qnAdvertTraits, qnMatches, warnOnOneByoneShape } from './matching.js';
-import { parseQnBroadcast } from './broadcast.js';
+import { isQnBroadcastFrame, parseQnBroadcast } from './broadcast.js';
 import {
   classifyInfoFrame,
   hex,
@@ -1704,6 +1704,14 @@ export class QnScaleAdapter
   /** See broadcast.ts. The AABB path, pure over the advertisement buffer. */
   parseBroadcast(manufacturerData: Buffer): ScaleReading | null {
     return parseQnBroadcast(manufacturerData);
+  }
+
+  /**
+   * Only AABB data is a broadcast. Any other manufacturer data on a QN scale
+   * (#569, #463) is not, so the handlers connect over GATT instead of waiting.
+   */
+  isBroadcastFrame(manufacturerData: Buffer): boolean {
+    return isQnBroadcastFrame(manufacturerData);
   }
 
   isComplete(reading: ScaleReading): boolean {
