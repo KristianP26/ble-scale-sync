@@ -57,6 +57,11 @@ export const ORDERING_INVARIANTS: ReadonlyArray<readonly [string, string]> = [
   // #462, #466). Custom on both sides, so the overlap check below is silent.
   ['Active Era BS-06', 'MGB (Swan/Icomon/YG)'],
   ['Active Era BS-06', 'Robi S9'],
+  // An Aura Curve advertises the 0x28AC company id and FFB0, and has FFB3, so
+  // MGB (bare FFB0) and Robi S9 (FFB0 with FFB3) would claim it too. Custom on
+  // both sides, so the overlap check below is silent.
+  ['Aura Curve', 'MGB (Swan/Icomon/YG)'],
+  ['Aura Curve', 'Robi S9'],
   // AAA0xx units (AAA002 and its siblings, #408) send the Silvergear 108
   // broadcast and advertise FFB0, so MGB's bare FFB0 claim would take them;
   // openScale loses them to its MGB handler exactly this way. Custom on both

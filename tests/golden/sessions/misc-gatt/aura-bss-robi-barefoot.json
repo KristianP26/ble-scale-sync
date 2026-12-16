@@ -1,0 +1,88 @@
+{
+  "settled": {
+    "by": "reading",
+    "atMs": 28000
+  },
+  "reading": {
+    "weight": 113.54,
+    "impedance": 0
+  },
+  "history": [],
+  "subscribes": [
+    {
+      "seq": 0,
+      "atMs": 0,
+      "uuid": "ffb3"
+    },
+    {
+      "seq": 1,
+      "atMs": 0,
+      "uuid": "ffb2"
+    }
+  ],
+  "writes": [
+    {
+      "seq": 2,
+      "atMs": 0,
+      "uuid": "ffb1",
+      "hex": "001000b16b22e08381e001ac1770983f13880028",
+      "withResponse": true
+    },
+    {
+      "seq": 3,
+      "atMs": 0,
+      "uuid": "ffb1",
+      "hex": "010600b201ac177098000000000000000000003e",
+      "withResponse": true
+    },
+    {
+      "seq": 4,
+      "atMs": 0,
+      "uuid": "ffb1",
+      "hex": "021000b16b22e08381e001ac1770982f13880038",
+      "withResponse": true
+    },
+    {
+      "seq": 5,
+      "atMs": 599,
+      "uuid": "ffb1",
+      "hex": "030300b0d1000000000000000000000000000021",
+      "withResponse": true
+    },
+    {
+      "seq": 6,
+      "atMs": 1348,
+      "uuid": "ffb1",
+      "hex": "040300b0d1000000000000000000000000000021",
+      "withResponse": true
+    },
+    {
+      "seq": 7,
+      "atMs": 1799,
+      "uuid": "ffb1",
+      "hex": "050300b0d1000000000000000000000000000021",
+      "withResponse": true
+    },
+    {
+      "seq": 8,
+      "atMs": 2398,
+      "uuid": "ffb1",
+      "hex": "060300b0d1000000000000000000000000000021",
+      "withResponse": true
+    }
+  ],
+  "rxDropped": 0,
+  "payload": {
+    "weight": 113.54,
+    "impedance": 0,
+    "bmi": 38.38,
+    "bodyFatPercent": 35.37,
+    "waterPercent": 47.18,
+    "boneMass": 3.08,
+    "muscleMass": 70.29,
+    "visceralFat": 17,
+    "physiqueRating": 1,
+    "bmr": 2095,
+    "metabolicAge": 24
+  }
+}

@@ -16,6 +16,8 @@ import {
   ar003CharsWithout,
 } from '../helpers/renpho-a-r003.js';
 import { CH100_PADDED_NAME } from '../helpers/huawei-ch100.js';
+import { AURA_CURVE_MSD } from '../helpers/aura-curve-captures.js';
+import { FAKE_ADDRESS } from '../helpers/replay/session.js';
 import { ADVERT_501 } from '../fixtures/qn/cs10g-501.js';
 import { selectSessionAdapter } from '../../src/ble/session/runner.js';
 
@@ -190,6 +192,7 @@ const FIXTURES: Record<string, BleDeviceInfo> = {
   },
   '1byone Scale (new)': { localName: '1byone scale', serviceUuids: [] },
   'Active Era BS-06': { localName: 'AE BS-06', serviceUuids: [] },
+  'Aura Curve': { localName: 'Aura Curve', serviceUuids: ['ffb0', '1530'] },
   'Robi S9': { localName: 'Robi S9', serviceUuids: [] },
   Speediance: { localName: 'SPEED_S_E60EJE', serviceUuids: ['ffb0'] },
   Hutbit: { localName: 'Hutbit Scale', serviceUuids: ['ffb0'] },
@@ -358,7 +361,12 @@ describe('registry collision guard (#182)', () => {
       serviceUuids: [],
       manufacturerData: { id: 0x1a10, data: Buffer.from('00040031cfea02072c870109', 'hex') },
     };
-    const corpus = [...Object.values(FIXTURES), ...AC27_ADVERTS.map((c) => c.info), escs20mb2];
+    const corpus = [
+      ...Object.values(FIXTURES),
+      ...AC27_ADVERTS.map((c) => c.info),
+      ...AURA_ADVERTS.map((c) => c.info),
+      escs20mb2,
+    ];
     const beyond = adapters
       .filter((a) => a.match && !a.match.custom)
       .flatMap((a) =>
@@ -484,6 +492,69 @@ const AC27_ADVERTS: Array<{ label: string; info: BleDeviceInfo; expected: string
 
 describe('AC 27 advertisements (#458, #462, #466)', () => {
   it.each(AC27_ADVERTS)('$label', ({ info, expected }) => {
+    expect(resolveAdapter(info, adapters)?.name).toBe(expected);
+  });
+});
+
+/**
+ * Aura Curve: its 0x28AC company id must win the FFB0 advertisement, ahead of
+ * MGB's bare FFB0 claim. `AURA_CURVE_MSD` is the unit's manufacturer data with
+ * its reversed MAC replaced by FAKE_ADDRESS reversed
+ * (tests/helpers/aura-curve-captures.ts); the unit also advertises 0x1530.
+ */
+const AURA = 'Aura Curve';
+const AURA_OTHER_MAC = '02:00:00:00:28:AC'; // made up: any address but FAKE_ADDRESS
+
+const AURA_ADVERTS: Array<{ label: string; info: BleDeviceInfo; expected: string | undefined }> = [
+  {
+    label: 'Aura Curve, ADV_IND + scan response (noble, proxies)',
+    info: {
+      localName: 'Aura Curve',
+      address: FAKE_ADDRESS,
+      serviceUuids: ['ffb0', '1530'],
+      manufacturerData: AURA_CURVE_MSD,
+    },
+    expected: AURA,
+  },
+  {
+    label: 'Aura Curve, ADV_IND only (ESPHome proxy, no name)',
+    info: {
+      localName: '',
+      address: FAKE_ADDRESS,
+      serviceUuids: ['ffb0', '1530'],
+      manufacturerData: AURA_CURVE_MSD,
+    },
+    expected: AURA,
+  },
+  {
+    label: 'Aura Curve, node-ble before connecting (MAC echo, no services)',
+    info: {
+      localName: '',
+      address: FAKE_ADDRESS,
+      serviceUuids: [],
+      manufacturerData: AURA_CURVE_MSD,
+    },
+    expected: AURA,
+  },
+  {
+    label: 'Aura Curve, noble on macOS (no address)',
+    info: { localName: '', serviceUuids: ['ffb0'], manufacturerData: AURA_CURVE_MSD },
+    expected: AURA,
+  },
+  {
+    label: 'Aura Curve payload from another address, no FFB0 (no echo, nothing vouches)',
+    info: {
+      localName: '',
+      address: AURA_OTHER_MAC,
+      serviceUuids: [],
+      manufacturerData: AURA_CURVE_MSD,
+    },
+    expected: undefined,
+  },
+];
+
+describe('Aura Curve advertisements', () => {
+  it.each(AURA_ADVERTS)('$label', ({ info, expected }) => {
     expect(resolveAdapter(info, adapters)?.name).toBe(expected);
   });
 });
@@ -862,6 +933,37 @@ const POST_DISCOVERY: PostDiscoveryCase[] = [
       advertisedServicesKnown: false,
     },
     expected: AE,
+  },
+  // Aura Curve (see AURA_ADVERTS above): FFB0 hosts FFB3, which Robi S9 claims
+  // a nameless FFB0 device by.
+  {
+    label: 'Aura Curve on node-ble with scale_mac (target MAC, services unknown)',
+    advertised: {
+      localName: '',
+      address: FAKE_ADDRESS,
+      serviceUuids: [],
+      manufacturerData: AURA_CURVE_MSD,
+    },
+    gatt: {
+      serviceUuids: [0xffb0, 0x1800, 0x1801, 0x180a].map(uuid16),
+      characteristicUuids: [0xffb1, 0xffb2, 0xffb3].map(uuid16),
+      advertisedServicesKnown: false,
+    },
+    expected: AURA,
+  },
+  {
+    label: 'Aura Curve over the ESPHome proxy, payload without the echo',
+    advertised: {
+      localName: '',
+      address: AURA_OTHER_MAC,
+      serviceUuids: ['ffb0'],
+      manufacturerData: AURA_CURVE_MSD,
+    },
+    gatt: {
+      serviceUuids: [uuid16(0xffb0)],
+      characteristicUuids: [0xffb1, 0xffb2, 0xffb3].map(uuid16),
+    },
+    expected: AURA,
   },
   {
     label: 'nameless Robi S9 (ffb0 advertised, ffb3 discovered)',

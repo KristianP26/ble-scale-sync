@@ -27,7 +27,7 @@ Webhook, InfluxDB, Ntfy, Telegram, Wger, HealthLog, Dreeve, Intervals.icu, Runal
 | <DocIcon id="healthlog" /> [HealthLog](#healthlog) | Weight and body composition to a HealthLog instance |
 | <DocIcon id="dreeve" /> [Dreeve](#dreeve) | Weight to a self-hosted Dreeve instance |
 
-MQTT, Webhook, File JSONL and InfluxDB also receive the skeletal muscle percentage and the segment impedances, for weigh-ins that carry them. The [Renpho R-MSC04](/guide/scales/renpho#r-msc04-morphoscan-nova) sends both, and the [Arboleaf CS10E and CS10G on the 20-byte QN dialect](/guide/scales/qn#scale-body-composition-on-the-extended-dialect) send the skeletal muscle percentage. Ntfy and Telegram show only the skeletal muscle percentage; CSV and the other targets get the same fields for every scale.
+MQTT, Webhook, File JSONL and InfluxDB also receive the skeletal muscle percentage and the segment impedances, for weigh-ins that carry them. The [Renpho R-MSC04](/guide/scales/renpho#r-msc04-morphoscan-nova) sends both, the [Aura Curve](/guide/supported-scales#aura-curve) the segment impedances, and the [Arboleaf CS10E and CS10G on the 20-byte QN dialect](/guide/scales/qn#scale-body-composition-on-the-extended-dialect) send the skeletal muscle percentage. Ntfy and Telegram show only the skeletal muscle percentage; CSV and the other targets get the same fields for every scale.
 
 ## Garmin Connect {#garmin}
 
@@ -157,7 +157,7 @@ Each weigh-in is one message on `<topic>/<user slug>`. Masses are in kg whatever
 
 `timestamp` is when the weigh-in was measured, in ISO 8601 UTC: the scale's own time when it sends one, otherwise the time the reading reached the app. Weigh-ins a scale replays from its memory do not go to MQTT, so the message is always the last live weigh-in.
 
-Some scales add `skeletalMusclePercent`, and the R-MSC04 also ten segment impedances in ohm: `impedanceTrunk20kHz`, `impedanceTrunk100kHz`, and the same pairs for `LeftArm`, `RightArm`, `LeftLeg` and `RightLeg`. A key is in the message only when that weigh-in carries it.
+Some scales add `skeletalMusclePercent`, and the R-MSC04 and Aura Curve also ten segment impedances in ohm: `impedanceTrunk20kHz`, `impedanceTrunk100kHz`, and the same pairs for `LeftArm`, `RightArm`, `LeftLeg` and `RightLeg`. A key is in the message only when that weigh-in carries it.
 
 ### Home Assistant sensors
 
