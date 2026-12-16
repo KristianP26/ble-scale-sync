@@ -48,6 +48,7 @@ import {
 import { isDeviceObjectGone } from './device-object.js';
 import { noteConnected, noteConnecting } from './disconnect-reasons.js';
 import { requireAdapterPrivacy } from './privacy.js';
+import { ensureAdapterDebugKeys } from './debug-keys.js';
 import { bleFailureKind, tagBleFailure } from '../failure-kind.js';
 
 /** Bound on the two property reads behind the debug line before a connect. */
@@ -115,6 +116,11 @@ export interface ConnectRecoveryContext {
    * startDiscoverySafe in here, since its bluetoothd restart tier can clear it.
    */
   adapterPrivacy?: boolean;
+  /**
+   * `ble.adapter_debug_keys` (#566). Checked right before the first connect and
+   * again after every startDiscoverySafe in here; a failure never stops the connect.
+   */
+  adapterDebugKeys?: boolean;
   /**
    * Shutdown. Up to six 30 s connect attempts with re-discovery in between is
    * far past the 5 s force-exit grace, and a hard exit skips teardownSession,
@@ -228,8 +234,9 @@ export async function connectWithRecovery(ctx: ConnectRecoveryContext): Promise<
   // turning a scale that needs two goes at pairing into an endless re-pair.
   let staleBondCleared = false;
   // Set before every startDiscoverySafe below, not after: a call that throws
-  // may still have restarted bluetoothd on its way (#417).
-  let privacyCheckDue = false;
+  // may still have restarted bluetoothd on its way (#417, #566).
+  let adapterCheckDue = false;
+  let debugKeysChecked = false;
   // Long-lived PropertiesChanged subscription on the current device proxy so
   // every received advertisement updates the freshness clock. The tracker is
   // rebound when the catch branch swaps the device reference.
@@ -273,7 +280,7 @@ export async function connectWithRecovery(ctx: ConnectRecoveryContext): Promise<
           // freshness check throws its own clear message outside the wrap.
           try {
             tracker.stop();
-            privacyCheckDue = true;
+            adapterCheckDue = true;
             adoptAdapter(await startDiscoverySafe(btAdapter, bleAdapter, { abortSignal }));
             const supersededByRediscovery = device;
             device = await waitDeviceBounded(
@@ -305,10 +312,18 @@ export async function connectWithRecovery(ctx: ConnectRecoveryContext): Promise<
 
         // A pairing made now, without privacy, would carry no host IdKey: the
         // bond the scale throws away (#417).
-        if (ctx.adapterPrivacy && privacyCheckDue) {
-          await requireAdapterPrivacy(btAdapter);
-          privacyCheckDue = false;
+        if (ctx.adapterPrivacy && adapterCheckDue) await requireAdapterPrivacy(btAdapter);
+        // The debug-keys setting has to be on before the pairing ends, so it is
+        // checked right before every connect that follows a discovery restart
+        // (its bluetoothd tier clears the setting), and once at the first one.
+        // It never blocks: without it the scale just asks for a new pairing (#566).
+        if (ctx.adapterDebugKeys && (adapterCheckDue || !debugKeysChecked)) {
+          await ensureAdapterDebugKeys(btAdapter, abortSignal);
+          // A shutdown meanwhile must not start the 2 s probe or a Connect.
+          throwIfAborted();
+          debugKeysChecked = true;
         }
+        adapterCheckDue = false;
 
         // On the device as it is now: a retry may have moved to a new adapter
         // and D-Bus connection.
@@ -509,7 +524,7 @@ export async function connectWithRecovery(ctx: ConnectRecoveryContext): Promise<
         tracker.stop();
         const supersededByRetry = device;
         try {
-          privacyCheckDue = true;
+          adapterCheckDue = true;
           adoptAdapter(await startDiscoverySafe(btAdapter, bleAdapter, { abortSignal }));
           device = await waitDeviceBounded(
             btAdapter,

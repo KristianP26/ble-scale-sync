@@ -61,7 +61,8 @@
     "watchConfig": true,
     "bleHandler": "auto",
     "bleAdapter": "hci2",
-    "adapterPrivacy": false
+    "adapterPrivacy": false,
+    "adapterDebugKeys": false
   },
   "adapterRuntime": {
     "scaleMac": "AA:BB:CC:DD:EE:09",

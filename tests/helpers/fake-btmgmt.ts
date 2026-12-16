@@ -8,7 +8,16 @@
  *   rejection is printed in ANSI red on stdout with exit status 0, because
  *   setting_rsp quits with EXIT_SUCCESS either way.
  *
- * Every call is recorded as its argv joined with spaces.
+ * - `debug-keys on|off` (set_debug_keys, #566) works on a powered-off adapter
+ *   too, and a refusal is printed in red with exit status 0 like the others.
+ *   `info` lists `debug-keys` in supported settings always (get_supported_settings)
+ *   and in current settings only while the flag is on.
+ *
+ * Every call is recorded as its argv in `calls`. For the abort tests, `hold`
+ * names commands (`info`, `debug-keys`) that stay pending until the test
+ * releases them from `pending`, and a pending call ends with Node's
+ * AbortError when the signal given to execFile fires; `signals` records the
+ * signal every call was spawned with.
  */
 
 export const RED = '\x1b[0;91m';
@@ -36,7 +45,21 @@ export interface FakeController {
   privacyExecError: boolean;
   /** Exit 0 with a red error line that repeats the key, which real btmgmt does not do. */
   privacyEchoesIrk: boolean;
+  /** `debug-keys` in the current settings (HCI_KEEP_DEBUG_KEYS). */
+  debugKeys: boolean;
+  /** `debug-keys` in the supported settings; the kernel always lists it. */
+  supportsDebugKeys: boolean;
+  /** `debug-keys on` is refused in red with exit 0 (no CAP_NET_ADMIN). */
+  debugKeysFails: boolean;
+  /** Make execFile itself fail the debug-keys command, the way Node reports it. */
+  debugKeysExecError: boolean;
   calls: string[][];
+  /** Commands that stay pending until released (abort tests only). */
+  hold: Set<string>;
+  /** Held calls that are neither released nor aborted yet. */
+  pending: Array<{ cmd: string; release: () => void }>;
+  /** The `signal` option of every spawn, in order. */
+  signals: Array<AbortSignal | undefined>;
 }
 
 export function makeController(overrides: Partial<FakeController> = {}): FakeController {
@@ -53,7 +76,14 @@ export function makeController(overrides: Partial<FakeController> = {}): FakeCon
     infoFails: false,
     privacyExecError: false,
     privacyEchoesIrk: false,
+    debugKeys: false,
+    supportsDebugKeys: true,
+    debugKeysFails: false,
+    debugKeysExecError: false,
     calls: [],
+    hold: new Set(),
+    pending: [],
+    signals: [],
     ...overrides,
   };
 }
@@ -64,6 +94,7 @@ function settings(c: FakeController): string {
     'ssp br/edr le secure-conn',
     c.privacy ? 'privacy' : '',
     c.llPrivacy ? 'll-privacy' : '',
+    c.debugKeys ? 'debug-keys' : '',
   ]
     .filter(Boolean)
     .join(' ');
@@ -85,7 +116,7 @@ export function runFakeBtmgmt(c: FakeController, args: string[]): Result {
     }
     const supported = `powered connectable bondable ssp br/edr le advertising secure-conn${
       c.supportsPrivacy ? ' privacy' : ''
-    } ll-privacy configuration static-addr`;
+    }${c.supportsDebugKeys ? ' debug-keys' : ''} ll-privacy configuration static-addr`;
     return ok(
       `hci${idx}:\tPrimary controller\n` +
         `\taddr ${c.address} version 9 manufacturer 305 class 0x6c0000\n` +
@@ -125,18 +156,74 @@ export function runFakeBtmgmt(c: FakeController, args: string[]): Result {
     c.irk = c.privacy ? irk : undefined;
     return ok(`hci${idx} Set Privacy complete, settings: ${settings(c)} \n`);
   }
+  if (cmd === 'debug-keys') {
+    if (c.debugKeysExecError) {
+      const line = `btmgmt ${args.join(' ')}`;
+      const err = Object.assign(new Error(`Command failed: ${line}\n`), { code: 1, cmd: line });
+      return { err, stdout: '' };
+    }
+    if (c.debugKeysFails) {
+      return ok(
+        `${RED}Set Debug Keys for hci${idx} failed with status 0x14 (Permission Denied)${COLOR_OFF}\n`,
+      );
+    }
+    c.debugKeys = args[3] === 'on';
+    return ok(`hci${idx} Set Debug Keys complete, settings: ${settings(c)} \n`);
+  }
   return ok('');
 }
 
-/** An execFile replacement that answers from the fake controller on a microtask. */
+/**
+ * An execFile replacement that answers from the fake controller on a microtask,
+ * or, for a command in `hold`, when the test releases it. A held call whose
+ * signal fires fails with what Node reports for an aborted execFile and never
+ * reaches the controller, like a process killed before it ran.
+ */
 export function fakeExecFile(c: () => FakeController) {
   return (
     _file: string,
     args: string[],
-    _opts: unknown,
+    options: unknown,
     cb: (err: Error | null, stdout: string, stderr: string) => void,
   ): void => {
-    const r = runFakeBtmgmt(c(), args);
-    queueMicrotask(() => cb(r.err, r.stdout, ''));
+    const opts = options as { signal?: AbortSignal } | undefined;
+    const ctl = c();
+    ctl.signals.push(opts?.signal);
+    const cmd = args[2] ?? '';
+    if (!ctl.hold.has(cmd)) {
+      const r = runFakeBtmgmt(ctl, args);
+      queueMicrotask(() => cb(r.err, r.stdout, ''));
+      return;
+    }
+    ctl.calls.push(args);
+    let done = false;
+    const entry = {
+      cmd,
+      release: () => {
+        if (done) return;
+        done = true;
+        ctl.pending.splice(ctl.pending.indexOf(entry), 1);
+        // Recorded at spawn time already; run it without recording it twice.
+        const recorded = ctl.calls.length;
+        const r = runFakeBtmgmt(ctl, args);
+        ctl.calls.length = recorded;
+        cb(r.err, r.stdout, '');
+      },
+    };
+    ctl.pending.push(entry);
+    opts?.signal?.addEventListener(
+      'abort',
+      () => {
+        if (done) return;
+        done = true;
+        ctl.pending.splice(ctl.pending.indexOf(entry), 1);
+        const aborted = Object.assign(new Error('The operation was aborted'), {
+          name: 'AbortError',
+          code: 'ABORT_ERR',
+        });
+        cb(aborted, '', '');
+      },
+      { once: true },
+    );
   };
 }

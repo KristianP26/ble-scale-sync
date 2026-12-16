@@ -406,6 +406,7 @@ describe.skipIf(!HARNESS)(
             auto_clear_stale_bond: true,
             preemptive_adapter_reset: false,
             adapter_privacy: true,
+            adapter_debug_keys: true,
             pairing_retry_max_min: 15,
             mqtt_enabled: false,
             garmin_enabled: true,
@@ -435,6 +436,7 @@ describe.skipIf(!HARNESS)(
           auto_clear_stale_bond: true
           preemptive_adapter_reset: false
           adapter_privacy: true
+          adapter_debug_keys: true
           pairing_retry_max_min: 15
 
         scale:
@@ -539,6 +541,25 @@ describe.skipIf(!HARNESS)(
         const r = generate({ options: { ...DEFAULTS, no_reading_rescan_delay: 900 } });
         const config = expectLoads(r);
         expect(config.runtime?.no_reading_rescan_delay).toBe(900);
+      });
+    });
+
+    describe('adapter_debug_keys (#566)', () => {
+      it('opens the ble block on its own when it is on', () => {
+        const r = generate({ options: { ...DEFAULTS, adapter_debug_keys: true } });
+        const config = expectLoads(r);
+        expect(config.ble?.adapter_debug_keys).toBe(true);
+        expect(r.text).toContain(`ble:
+  adapter_debug_keys: true
+`);
+      });
+
+      it('writes nothing when it is off or unset', () => {
+        for (const options of [{ ...DEFAULTS, adapter_debug_keys: false }, { ...DEFAULTS }]) {
+          const r = generate({ options });
+          expectLoads(r);
+          expect(r.text).not.toContain('adapter_debug_keys');
+        }
       });
     });
 
@@ -782,6 +803,7 @@ describe.skipIf(!HARNESS)(
             scale_mac: 'F8:83:06:4E:B6:7E',
             ble_adapter: 'hci1',
             adapter_privacy: true,
+            adapter_debug_keys: true,
             auto_clear_stale_bond: true,
             preemptive_adapter_reset: false,
             pairing_retry_max_min: 15,
@@ -790,12 +812,12 @@ describe.skipIf(!HARNESS)(
         const config = expectLoads(r);
         expect(config.ble?.scale_mac).toBe('F8:83:06:4E:B6:7E');
         expect(r.text).not.toMatch(
-          /adapter:|adapter_privacy|auto_clear_stale_bond|preemptive|pairing_retry/,
+          /adapter:|adapter_privacy|adapter_debug_keys|auto_clear_stale_bond|preemptive|pairing_retry/,
         );
         expect(r.stdout).toContain(
           'NOTE: ble_transport esphome-proxy does not use the built-in Bluetooth adapter, so these ' +
             'options are ignored: ble_adapter, auto_clear_stale_bond, preemptive_adapter_reset, ' +
-            'adapter_privacy, pairing_retry_max_min.',
+            'adapter_privacy, adapter_debug_keys, pairing_retry_max_min.',
         );
       });
 

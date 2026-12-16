@@ -11,6 +11,10 @@ import {
   type FreshAdvertLatch,
 } from '../../../src/ble/handler-node-ble/device-cache.js';
 import { applyForcedAdapter } from '../../../src/scales/force.js';
+import { adapters as registry } from '../../../src/scales/index.js';
+import { resolveAdapter } from '../../../src/scales/resolve.js';
+import { AR003_ADVERT_NODE_BLE } from '../../helpers/renpho-a-r003.js';
+import { mockPeripheral } from '../../helpers/scale-test-utils.js';
 
 /**
  * When a MAC-pinned scale's BlueZ object is kept between node-ble cycles, and
@@ -87,6 +91,39 @@ describe('cachePolicyFor (D060)', () => {
     rememberReadingAdapter(MAC, gattOnly);
     forgetReadingAdapter(MAC);
     expect(cachePolicyFor(MAC, all).keep).toBe(false);
+  });
+});
+
+// The real registry: which adapter a nameless scale of the A-R003 shape gets on
+// node-ble decides whether its BlueZ object is kept between cycles (#569). QN
+// reads advertisements, so the object is removed before every cycle; the cost is
+// a full GATT discovery on every connection. A named ES-WBE28 reads over GATT
+// only and keeps it, and so does a forced Renpho ES-WBE28, which is the way back.
+describe('cachePolicyFor with the registry adapters (D060, #569)', () => {
+  beforeEach(() => _resetDeviceCacheForTests());
+
+  it('removes the object of a nameless A-R003 after a reading, because QN reads it', () => {
+    const picked = resolveAdapter(AR003_ADVERT_NODE_BLE, registry);
+    expect(picked?.name).toBe('QN Scale');
+    rememberReadingAdapter(MAC, picked!);
+    expect(cachePolicyFor(MAC, registry)).toMatchObject({
+      keep: false,
+      reason: 'QN Scale can read advertisements',
+    });
+  });
+
+  it('keeps it for a named ES-WBE28 after a reading, as before', () => {
+    const picked = resolveAdapter(mockPeripheral('Renpho-Scale', ['181b', '181d']), registry);
+    expect(picked?.name).toBe('Renpho ES-WBE28');
+    rememberReadingAdapter(MAC, picked!);
+    expect(cachePolicyFor(MAC, registry)).toMatchObject({
+      keep: true,
+      reason: 'Renpho ES-WBE28 reads over GATT only',
+    });
+  });
+
+  it('keeps it from the first cycle for a forced Renpho ES-WBE28, the way back', () => {
+    expect(cachePolicyFor(MAC, applyForcedAdapter(registry, 'Renpho ES-WBE28')).keep).toBe(true);
   });
 });
 

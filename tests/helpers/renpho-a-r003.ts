@@ -35,6 +35,23 @@ export const AR003_ADVERT: BleDeviceInfo = {
 };
 
 /**
+ * The scale of #569 sends this advertisement in the same layout: company
+ * 0xFFFF, 17 bytes, its own address little-endian at [9..14]. Bytes [0..8] and
+ * [15..16] differ from AR003_MSD and are the same in every Advert line of that
+ * log, with the name `QN-Scale` and without. The log masks the echo, so
+ * [9..14] is the fake address's here; every other byte is as logged.
+ */
+export const MSD_569 = Buffer.from('02d308020009060000' + '010000000002' + '0008', 'hex');
+
+/** The #569 advertisement without its name, as an ESPHome proxy hands it over. */
+export const ADVERT_569: BleDeviceInfo = {
+  localName: '',
+  address: AR003_ADDRESS,
+  serviceUuids: ['181d'],
+  manufacturerData: { id: 0xffff, data: MSD_569 },
+};
+
+/**
  * The same advertisement as node-ble reads it: BlueZ exposes no advertised
  * services. Derived from the log, not seen in it.
  */

@@ -5,7 +5,9 @@ import { fromDebugLog } from '../../helpers/replay/trace.js';
  * Renpho ES-WBE28 session of #569: the Notification lines of the masked DEBUG
  * log attached to issue comment 2026-12-13T17:59Z (add-on 1.44.0, esphome-proxy,
  * session of 2026-12-12), verbatim. The scale advertised no name and matched
- * on its A-R003 shaped advertisement.
+ * on its A-R003 shaped advertisement. That advertisement now matches QN (the
+ * scale has the QN pair), so the trace pins the adapter as a forced
+ * `Renpho ES-WBE28`; qn/elis-569.ts is the same scale read over QN.
  *
  * The weigh-in finished before the connection: after the consent the scale sent
  * one final 0x2E and its two 0x2A9C packets, and no 0x4E or 0 kg frame. Its

@@ -289,6 +289,22 @@ export const BleSchema = z
      */
     adapter_privacy: z.boolean().optional().nullable(),
     /**
+     * Keep pairings made with Bluetooth's public debug key, by running
+     * `btmgmt debug-keys on` before each connect (#566).
+     *
+     * A Beurer BF500 pairs with the debug key, and the Linux kernel drops such
+     * a key as soon as the pairing ends unless the adapter has the debug-keys
+     * setting on, so the scale asks for a new pairing on every connection
+     * while BlueZ still lists it as bonded.
+     *
+     * Off by default because the debug key pair is public: the setting keeps
+     * debug-key pairings of every device on the adapter, not only the scale,
+     * and anyone who records such a pairing can work out its key. Normal
+     * pairings are not affected. Read once at start-up (restart-required).
+     * node-ble on Linux only.
+     */
+    adapter_debug_keys: z.boolean().optional().nullable(),
+    /**
      * Minutes of total advertisement silence before a proxy transport is
      * treated as wedged rather than idle (#281). 0 disables the check.
      *

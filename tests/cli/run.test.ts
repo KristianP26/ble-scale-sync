@@ -137,6 +137,34 @@ describe('run(argv)', () => {
     expect(warnings.filter((l) => l.endsWith(' undefined'))).toEqual([]);
   });
 
+  it('says once that ble.adapter_debug_keys is ignored off the node-ble transport (#566)', async () => {
+    // NOBLE_DRIVER picks noble on every platform, so the result does not depend on the OS.
+    vi.stubEnv('NOBLE_DRIVER', 'stoprocent');
+    try {
+      nodeVersionWarning.mockReturnValue(undefined);
+      runSingleShot.mockResolvedValue(true);
+      await run(['--config', configWith('ble:\n  adapter_debug_keys: true\n')]);
+      expect(
+        warnings.filter((l) => l.includes('ble.adapter_debug_keys only applies to the built-in')),
+      ).toHaveLength(1);
+      expect(warnings.join('\n')).toContain('(node-ble); ignored.');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('does not warn about ble.adapter_debug_keys without the option', async () => {
+    vi.stubEnv('NOBLE_DRIVER', 'stoprocent');
+    try {
+      nodeVersionWarning.mockReturnValue(undefined);
+      runSingleShot.mockResolvedValue(true);
+      await run(['--config', configWith('')]);
+      expect(warnings.filter((l) => l.includes('adapter_debug_keys'))).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('exits 2 on a bad flag before loading any config (G-16)', async () => {
     await expect(run(['--bogus'])).rejects.toThrow(ExitCalled);
     expect(exit).toHaveBeenCalledWith(2);

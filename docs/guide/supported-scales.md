@@ -42,7 +42,7 @@ _Weight only_ means the weight is read and body composition is estimated from BM
 | Arboleaf CS10K (QN-Scale, 20-byte scale-info frame)                    | Yes              | The scale's own body composition with `ble.qn_user_key`; see [QN scales](./scales/qn#arboleaf-scales-19-byte-dialect) |
 | Renpho ES-CS20M on service 0x1A10                                      | Yes              | See [Renpho scales](./scales/renpho) |
 | Renpho ES-WBE28                                                        | Weight only      | Standard GATT variant |
-| Renpho A-R003                                                          | Weight only      | Experimental. Advertises no name, so it needs `ble.scale_mac` on the default Linux transport and on macOS |
+| Renpho A-R003                                                          | Yes              | Experimental. Advertises no name, so it needs `ble.scale_mac` on the default Linux transport and on macOS. Read with the QN protocol; see [Renpho scales](./scales/renpho#a-r003) |
 | Renpho ES-26BB-B                                                       | Yes              |       |
 | Renpho R-MSC04 (MorphoScan Nova)                                       | Weight only      | The scale's own body fat with `ble.rmsc04_profile_byte`; see [Renpho scales](./scales/renpho) |
 | 1byone / Eufy C1 / P1                                                  | Yes              |       |

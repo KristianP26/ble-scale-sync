@@ -24,18 +24,16 @@
 // command in `.message` and `.cmd`, so those are never read, let alone
 // rethrown. Only a fingerprint is ever printed.
 
-import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { bleLog, sleep } from '../types.js';
 import { stripAnsi, parseBtmgmtSettings, btmgmtErrorLine, type BtmgmtSettings } from '../btmgmt.js';
 import { tagBleFailure } from '../failure-kind.js';
-import { helperOf, type Adapter } from './dbus.js';
+import type { Adapter } from './dbus.js';
+import { adapterIndexOf, readBtmgmtSettings, runBtmgmt } from './btmgmt-run.js';
 
 /** Bumping the version changes every derived IRK and breaks every bond made with one. */
 const IRK_DERIVATION_PREFIX = 'ble-scale-sync adapter IRK v1:';
-
-const BTMGMT_TIMEOUT_MS = 5_000;
 
 /** Same settle time resetAdapterBtmgmt gives bluetoothd after a power-on. */
 const POST_POWER_ON_SETTLE_MS = 2_000;
@@ -115,84 +113,7 @@ export function irkFingerprint(irk: string): string {
   return createHash('sha256').update(Buffer.from(irk, 'hex')).digest('hex').slice(0, 8);
 }
 
-/**
- * Controller index of a resolved node-ble adapter ('/org/bluez/hci1' -> 1).
- *
- * Taken from the adapter BlueZ actually handed back, not from `ble.adapter`:
- * with that unset node-ble picks the first adapter under /org/bluez, which is
- * not necessarily hci0.
- */
-export function adapterIndexOf(adapter: Adapter): number | undefined {
-  let path: unknown;
-  try {
-    path = helperOf(adapter)?.object;
-  } catch {
-    return undefined;
-  }
-  if (typeof path !== 'string') return undefined;
-  const m = /\/hci(\d+)$/.exec(path);
-  return m ? Number(m[1]) : undefined;
-}
-
-export { stripAnsi, parseBtmgmtSettings, type BtmgmtSettings };
-
-interface BtmgmtRun {
-  /** stdout + stderr, ANSI stripped, IRK redacted. */
-  out: string;
-  /** Why the process itself failed (spawn error, non-zero exit, timeout), never its argv. */
-  failure?: string;
-}
-
-function redact(s: string, irk: string | undefined): string {
-  if (!irk) return s;
-  return s.split(irk).join('<irk>').split(irk.toUpperCase()).join('<irk>');
-}
-
-/**
- * Run btmgmt and never throw. The exit status means little: btmgmt exits 0 when
- * the kernel rejects a setting (setting_rsp in bluez client/mgmt.c), so callers
- * check the result with a separate `info`.
- */
-function runBtmgmt(args: string[], irk?: string): Promise<BtmgmtRun> {
-  return new Promise((resolve) => {
-    try {
-      execFile(
-        'btmgmt',
-        args,
-        { timeout: BTMGMT_TIMEOUT_MS, encoding: 'utf8' },
-        (err, stdout, stderr) => {
-          const out = redact(stripAnsi(`${stdout ?? ''}${stderr ?? ''}`), irk);
-          if (!err) {
-            resolve({ out });
-            return;
-          }
-          // NOT err.message or err.cmd: both carry the whole command line.
-          const e = err as NodeJS.ErrnoException & { killed?: boolean; signal?: string | null };
-          const failure =
-            e.code === 'ENOENT'
-              ? 'btmgmt not found'
-              : e.killed
-                ? 'btmgmt timed out'
-                : `btmgmt exited with ${String(e.code ?? e.signal ?? 'an error')}`;
-          resolve({ out, failure });
-        },
-      );
-    } catch {
-      resolve({ out: '', failure: 'btmgmt could not be started' });
-    }
-  });
-}
-
-async function readSettings(index: number): Promise<BtmgmtSettings | undefined> {
-  const res = await runBtmgmt(['--index', String(index), 'info']);
-  const settings = parseBtmgmtSettings(res.out);
-  if (!settings) {
-    bleLog.debug(
-      `btmgmt info for hci${index} had no settings: ${res.failure ?? btmgmtErrorLine(res.out) ?? 'empty output'}`,
-    );
-  }
-  return settings;
-}
+export { stripAnsi, parseBtmgmtSettings, adapterIndexOf, type BtmgmtSettings };
 
 /**
  * bluetoothd sets its own privacy from main.conf whenever it starts, with its
@@ -272,7 +193,7 @@ async function applyPrivacy(t: PrivacyTarget): Promise<PrivacyOutcome> {
     if (onError) bleLog.warn(`btmgmt power on for hci${idx} reported: ${onError}`);
   }
   await sleep(POST_POWER_ON_SETTLE_MS);
-  const after = await readSettings(t.index);
+  const after = await readBtmgmtSettings(t.index);
   const active = after?.current.includes('privacy') === true;
   if (after && !after.current.includes('powered')) {
     bleLog.warn(`hci${idx} is not powered on after enabling LE privacy.`);
@@ -293,7 +214,7 @@ async function applyPrivacy(t: PrivacyTarget): Promise<PrivacyOutcome> {
 async function ensureFor(t: PrivacyTarget, abortSignal?: AbortSignal): Promise<PrivacyOutcome> {
   const idle: PrivacyOutcome = { active: false, powerCycled: false };
   if (unsupportedIndexes.has(t.index)) return idle;
-  const settings = await readSettings(t.index);
+  const settings = await readBtmgmtSettings(t.index);
   if (!settings) {
     warnOnce(
       `no-info:${t.index}`,
@@ -382,7 +303,7 @@ export async function reensureAdapterPrivacy(): Promise<void> {
 export async function requireAdapterPrivacy(adapter: Adapter): Promise<void> {
   if (process.platform !== 'linux') return;
   const index = adapterIndexOf(adapter) ?? target?.index;
-  const settings = index === undefined ? undefined : await readSettings(index);
+  const settings = index === undefined ? undefined : await readBtmgmtSettings(index);
   if (settings?.current.includes('privacy')) return;
   const where = index === undefined ? 'the adapter' : `hci${index}`;
   if (!settings) {

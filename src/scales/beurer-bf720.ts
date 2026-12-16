@@ -215,6 +215,17 @@ class Bf720Session {
    * overwrite every field of it.
    */
   registeredIndex: number | undefined;
+  /** The key this session's registration is remembered under (registrations). */
+  registrationKey: string | undefined;
+}
+
+/**
+ * The key a registration is remembered under: the scale, the same way however
+ * the transport writes its address, and the code. None without an address.
+ */
+function registrationKey(address: string | undefined, pin: number): string | undefined {
+  const unit = address?.replace(/[:-]/g, '').toUpperCase();
+  return unit ? `${unit}/${pin}` : undefined;
 }
 
 /**
@@ -276,6 +287,14 @@ export class BeurerBf720Adapter implements ScaleAdapterCore, GattWiring, MultiCh
   private provision = false;
   /** users[].beurer_pin, for the consent to a slot registered in this session. */
   private pin = 0;
+  /**
+   * Registrations sent in this run, keyed by scale address and code, with the
+   * slot the scale assigned when it said. In continuous mode the next session
+   * is a minute away, and registering on each one filled a BF500's slots
+   * (#566). Kept from the write on, even if the write fails, as the scale may
+   * still have created a slot; only a refusal, which creates none, drops it.
+   */
+  private readonly registrations = new Map<string, number | undefined>();
   /**
    * Field labels already warned about, for the process lifetime. In continuous
    * mode a scale with a legitimately empty field would otherwise print the same
@@ -442,7 +461,19 @@ export class BeurerBf720Adapter implements ScaleAdapterCore, GattWiring, MultiCh
       }
     }
 
-    if (this.registerNewUser) {
+    const regKey = registrationKey(ctx.deviceAddress, pin);
+    if (this.registerNewUser && regKey !== undefined && this.registrations.has(regKey)) {
+      // This session goes on as without the option: the consent from config.
+      const assigned = this.registrations.get(regKey);
+      bleLog.warn(
+        (assigned != null
+          ? `Beurer BF720: a new user was already registered on this scale in this run (index ${assigned}), `
+          : 'Beurer BF720: a new user registration was already sent to this scale in this run, ') +
+          'so no other one is. ' +
+          `Set 'users[].beurer_user_index' to ${assigned ?? 'its index'} and turn ` +
+          "'beurer_register_new_user' back off.",
+      );
+    } else if (this.registerNewUser) {
       // One-shot provisioning, opt-in and never automatic. It CREATES a record
       // on the device and the slots are finite, so doing it on every rejected
       // consent would fill the scale with orphans. The user turns it on once,
@@ -450,6 +481,8 @@ export class BeurerBf720Adapter implements ScaleAdapterCore, GattWiring, MultiCh
       // `beurer_user_index`, and turns it off again.
       // Before the write: the answer can arrive while it is still in flight.
       this.s.registrationSent = true;
+      this.s.registrationKey = regKey;
+      if (regKey !== undefined) this.registrations.set(regKey, undefined);
       try {
         await ctx.write(
           CHR_USER_CONTROL_POINT,
@@ -758,6 +791,10 @@ export class BeurerBf720Adapter implements ScaleAdapterCore, GattWiring, MultiCh
       this.s.consentAnswered = true;
       const result = data[2];
       if (result !== UCP_RESULT_SUCCESS) {
+        // A refusal creates no slot, so the next session may try again.
+        if (this.s.registrationKey !== undefined) {
+          this.registrations.delete(this.s.registrationKey);
+        }
         const why = UCP_RESULTS[result] ?? `0x${result.toString(16).padStart(2, '0')}`;
         bleLog.warn(
           `Beurer BF720: the scale refused to register a new user (${why}). ` +
@@ -770,6 +807,9 @@ export class BeurerBf720Adapter implements ScaleAdapterCore, GattWiring, MultiCh
       // to next, and searching costs a re-bond per attempt on some models.
       const assigned = data.length > 3 ? data[3] : undefined;
       this.userIndex = assigned ?? this.userIndex;
+      if (assigned != null && this.s.registrationKey !== undefined) {
+        this.registrations.set(this.s.registrationKey, assigned);
+      }
       bleLog.info(
         `Beurer BF720: registered a new user${assigned != null ? ` at index ${assigned}` : ''}. ` +
           `Set 'users[].beurer_user_index: ${assigned ?? '<index>'}' and turn ` +

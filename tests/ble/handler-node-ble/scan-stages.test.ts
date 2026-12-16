@@ -226,15 +226,16 @@ describe('GATT snapshot refresh before a retry (#1489)', () => {
 });
 
 /**
- * #507: the nameless Renpho A-R003 on node-ble with scale_mac. BlueZ gives no
- * name and no advertised services, only the manufacturer data; the services
+ * #507, #569: the nameless Renpho A-R003 on node-ble with scale_mac. BlueZ gives
+ * no name and no advertised services, only the manufacturer data; the services
  * discovered here include 0xFFE0 / 0xFFF0 (QN's nameless fallback) and the
- * characteristics 0xFFF2 without 0xFFF4 (Inlife's claim).
+ * characteristics 0xFFF2 without 0xFFF4 (Inlife's claim). QN takes it by the
+ * six characteristics of the family and the QN pair.
  */
-describe('resolveAfterConnect: nameless Renpho A-R003 (#507)', () => {
+describe('resolveAfterConnect: nameless Renpho A-R003 (#507, #569)', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('resolves to Renpho ES-WBE28 on the first enumeration', async () => {
+  it('resolves to QN Scale on the first enumeration', async () => {
     const gatt = {
       init: vi.fn().mockResolvedValue(undefined),
       services: vi.fn().mockResolvedValue(AR003_SERVICES),
@@ -246,7 +247,7 @@ describe('resolveAfterConnect: nameless Renpho A-R003 (#507)', () => {
       manufacturerData: { id: 0xffff, data: AR003_MSD },
     });
 
-    expect(adapter.name).toBe('Renpho ES-WBE28');
+    expect(adapter.name).toBe('QN Scale');
     expect(gatt.init).not.toHaveBeenCalled();
   });
 });

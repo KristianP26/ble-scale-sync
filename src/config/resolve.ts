@@ -167,6 +167,8 @@ export interface ResolvedRuntimeConfig {
   bleAdapter?: string;
   /** `ble.adapter_privacy` (#417). */
   adapterPrivacy: boolean;
+  /** `ble.adapter_debug_keys` (#566). */
+  adapterDebugKeys: boolean;
   mqttProxy?: MqttProxyConfig;
   esphomeProxy?: EsphomeProxyConfig;
   haBluetooth?: HaBluetoothConfig;
@@ -193,6 +195,7 @@ export function resolveRuntimeConfig(config: AppConfig): ResolvedRuntimeConfig {
     bleHandler: config.ble?.handler ?? 'auto',
     bleAdapter: config.ble?.adapter ?? undefined,
     adapterPrivacy: config.ble?.adapter_privacy === true,
+    adapterDebugKeys: config.ble?.adapter_debug_keys === true,
     mqttProxy: config.ble?.mqtt_proxy ?? undefined,
     esphomeProxy: config.ble?.esphome_proxy ?? undefined,
     haBluetooth: config.ble?.ha_bluetooth ?? undefined,

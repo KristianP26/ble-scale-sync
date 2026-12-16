@@ -1,0 +1,10 @@
+{
+  "adverts": [
+    {
+      "atMs": 0,
+      "data": "0xffff 02d3080200090600000100000000020008",
+      "decision": "gatt"
+    }
+  ],
+  "exports": []
+}

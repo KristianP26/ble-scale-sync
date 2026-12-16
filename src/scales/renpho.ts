@@ -17,8 +17,8 @@ import {
   type ScaleBodyComp,
 } from './body-comp-helpers.js';
 import { bleLog, normalizeUuid } from '../ble/types.js';
-import { qnCanRun } from './qn-scale/matching.js';
-import { ownAddressBytes, uuidClaimHits, type MatchDescriptor } from './match-descriptor.js';
+import { hasNamelessFamilyChars, qnCanRun } from './qn-scale/matching.js';
+import type { MatchDescriptor } from './match-descriptor.js';
 import { parseSigDateTime, trustedScaleTime, type SigClock } from './sig-wss.js';
 import { isHistoricalReading } from '../interfaces/reading-time.js';
 import { errMsg } from '../utils/error.js';
@@ -58,9 +58,11 @@ import { errMsg } from '../utils/error.js';
  * Mutual exclusion with QnScaleAdapter: RenphoScaleAdapter claims "renpho"
  * devices whose characteristics show the SIG consent pair and no QN pair, and,
  * before discovery, those that do NOT advertise the QN vendor services
- * (0xFFE0 / 0xFFF0). A device with no name at all (the Renpho A-R003, #507) is
- * claimed on the characteristics the family shares, or before discovery on its
- * advertisement. See matches().
+ * (0xFFE0 / 0xFFF0). A device with no name at all is claimed only on the
+ * characteristics the family shares and only without the QN pair (the ES-WBE28
+ * of #267). One with the QN pair, or advertising the A-R003 shape before
+ * discovery (the A-R003 of #507, the scale of #569), belongs to QnScaleAdapter.
+ * See matches().
  */
 
 // Standard SIG characteristics.
@@ -84,51 +86,6 @@ const CHR_CURRENT_TIME = uuid16(0x2a2b);
 // QN vendor service UUIDs (used for exclusion).
 const SVC_QN_T1 = 'ffe0';
 const SVC_QN_T2 = 'fff0';
-
-/**
- * What a nameless scale of this family must expose once its characteristics are
- * known: the consent pair, body composition, the vendor pair the handshake
- * writes and the vendor 0x2AFF profile write. The ES-WBE28 (#267 capture) and
- * the A-R003 (#507 log) both have all six. 0xFFF1 / 0xFFF2 are not required
- * because the ES-WBE28 lacks them. An ES-WBE28 firmware without 0xFFE2 and the
- * profile characteristics (tests/fixtures/renpho/es-wbe28-consent-only.ts) is
- * not claimed nameless; the consent pair alone is shared with Beurer.
- */
-const NAMELESS_FAMILY_CHARS = [
-  CHR_UCP,
-  CHR_WEIGHT,
-  CHR_BODYCOMP,
-  CHR_VENDOR_NOTIFY,
-  CHR_VENDOR_WRITE,
-  CHR_VENDOR_2AFF,
-];
-
-// The A-R003 advertisement (#507 log): company 0xFFFF, 17 bytes, the scale's
-// own address little-endian at [9..14]. The other bytes are not decoded.
-const AR003_COMPANY_ID = 0xffff;
-const AR003_MSD_LENGTH = 17;
-const AR003_ADDRESS_OFFSET = 9;
-
-/**
- * Whether a nameless advertisement is the A-R003's. QN scales also use company
- * 0xFFFF, with the address at [5..10] (a 17-byte one in #501) or an 0xAABB
- * header of 19 bytes or more, so the length and the echo offset together keep
- * them out. 0x181D is required whenever the transport reports advertised
- * services; node-ble reports none before connecting.
- */
-function isAr003Advertisement(device: BleDeviceInfo): boolean {
-  const msd = device.manufacturerData;
-  if (msd?.id !== AR003_COMPANY_ID || msd.data.length !== AR003_MSD_LENGTH) return false;
-  const services = device.serviceUuids ?? [];
-  if (services.length > 0 && !uuidClaimHits(['181d'], services)) return false;
-  const own = ownAddressBytes(device.address);
-  if (!own) return false;
-  const echoed = Buffer.from(msd.data.subarray(AR003_ADDRESS_OFFSET, AR003_ADDRESS_OFFSET + 6))
-    .reverse()
-    .toString('hex')
-    .toUpperCase();
-  return echoed === own;
-}
 
 // Vendor handshake, replayed verbatim from the app capture (writes to 0xFFE2).
 const HANDSHAKE: number[][] = [
@@ -207,12 +164,20 @@ function clockOffsets(stamp: (clock: SigClock) => Date | undefined): ClockOffset
   return { local: local.getTime() - now, utc: utc.getTime() - now };
 }
 
+const fitsNow = (ms: number): boolean => Math.abs(ms) <= CLOCK_ZONE_TOLERANCE_MS;
+
 /** The clock a stamp places: the one reading within the tolerance, if exactly one is. */
 function placedClock(o: ClockOffsets): SigClock | undefined {
-  const fits = (ms: number): boolean => Math.abs(ms) <= CLOCK_ZONE_TOLERANCE_MS;
-  if (fits(o.local) === fits(o.utc)) return undefined;
-  return fits(o.utc) ? 'utc' : 'local';
+  if (fitsNow(o.local) === fitsNow(o.utc)) return undefined;
+  return fitsNow(o.utc) ? 'utc' : 'local';
 }
+
+/**
+ * How far in the future a stamp dated by the clock's offset may land and
+ * still be taken. Further ahead, the offset measured now does not hold for
+ * it, most likely because the scale clock was set after it was stamped.
+ */
+const SKEW_FUTURE_SLACK_MS = 60 * 1000;
 
 function describeOffsets(o: ClockOffsets): string {
   const secs = (ms: number): string => `${ms >= 0 ? '+' : ''}${Math.round(ms / 1000)} s`;
@@ -257,6 +222,11 @@ class RenphoSession {
   weighing = false;
   /** How the scale clock reads, once a live frame has placed it (placeScaleClock). */
   clock: SigClock | undefined;
+  /**
+   * How far the scale clock, its fields read as UTC, runs ahead of the host,
+   * when its Current Time fits neither UTC nor local time (#569).
+   */
+  clockSkewMs: number | undefined;
   /** A live frame left the clock unplaced and said so in the debug log. */
   clockUnplacedLogged = false;
 }
@@ -294,15 +264,17 @@ export class RenphoScaleAdapter
 
   /**
    * Match "renpho" devices that are not QN-protocol scales, and the nameless
-   * Renpho A-R003.
+   * ES-WBE28.
    *
-   * A device with no name (the A-R003 advertises none, #507) is decided by its
-   * characteristics once they are known: all of NAMELESS_FAMILY_CHARS. The QN
-   * pair does not count against it there, because the A-R003 has 0xFFF1 /
-   * 0xFFF2 next to the SIG stack; QN's nameless fallback declines it on the
-   * SIG consent pair. Before discovery only its advertisement can claim it
-   * (isAr003Advertisement). Characteristics that miss the set win over a
-   * matching advertisement.
+   * A device with no name is decided by its characteristics, and only once they
+   * are known: all six of the family's (the consent pair, body composition, the
+   * vendor pair and 0x2AFF; see `hasNamelessFamilyChars`) and no QN pair. The
+   * ES-WBE28 of #267 is that. The scale of #569 has the six plus 0xFFF1 /
+   * 0xFFF2 and answers the QN handshake, so QN claims it (its
+   * `claimsNamelessRenphoQn`), on the characteristics or, before discovery, on
+   * its advertisement. The A-R003 (#507) has the same layout and goes the same
+   * way, unconfirmed: nobody has run the QN handshake on one yet. This adapter
+   * claims no nameless advertisement.
    *
    * For a "renpho" name, once the characteristics are known they decide (D-04).
    * The ES-WBE28 hosts its vendor 0xFFE1/0xFFE2 pair in a 0xFFE0 GATT service,
@@ -321,9 +293,7 @@ export class RenphoScaleAdapter
     const name = (device.localName || '').toLowerCase();
     const chars = (device.characteristicUuids || []).map((u) => normalizeUuid(u));
     if (!name) {
-      return chars.length > 0
-        ? NAMELESS_FAMILY_CHARS.every((c) => chars.includes(c))
-        : isAr003Advertisement(device);
+      return chars.length > 0 && hasNamelessFamilyChars(chars) && !qnCanRun(chars);
     }
     if (!name.includes('renpho')) return false;
 
@@ -398,9 +368,16 @@ export class RenphoScaleAdapter
   /**
    * Place the scale clock from its Current Time characteristic: the same rule
    * as a live frame (placeScaleClock), but the stamp is the clock now, so no
-   * stored record can pass for it. That the measurement stamps run on this
-   * clock is a hypothesis (#569). A failed or slow read leaves the clock to the
+   * stored record can pass for it. A failed or slow read leaves the clock to the
    * live frames.
+   *
+   * The measurement stamps run on this clock: in the #569 log of 2026-12-15 the
+   * final frame's stamp was 2 s after the Current Time read just before it. The
+   * same log had the clock half an hour off both UTC and local time. When the
+   * Current Time fits neither, the session keeps the clock's offset instead
+   * (clockSkewMs) and dates its stamps by that (scaleTime). This assumes the
+   * offset is constant: a record stored before the scale clock was last set, or
+   * before it changed for daylight saving, gets a wrong time.
    */
   private async placeClockFromCurrentTime(
     ctx: ConnectionContext,
@@ -429,7 +406,9 @@ export class RenphoScaleAdapter
     }
     if (session.clock) return;
     const hexData = data.toString('hex');
-    const offsets = clockOffsets((clock) => trustedScaleTime(parseSigDateTime(data, 0, clock)));
+    // Not trustedScaleTime here: a clock that was never set (2000) still dates
+    // its stamps by its offset, and scaleTime checks the dated result.
+    const offsets = clockOffsets((clock) => parseSigDateTime(data, 0, clock));
     if (!offsets) {
       bleLog.debug(`Renpho ES-WBE28: Current Time ${hexData} is not a date`);
       return;
@@ -439,6 +418,12 @@ export class RenphoScaleAdapter
       bleLog.debug(
         `Renpho ES-WBE28: the scale clock keeps ${clockName(session.clock)} ` +
           `(Current Time ${hexData}, ${describeOffsets(offsets)})`,
+      );
+    } else if (!fitsNow(offsets.utc) && !fitsNow(offsets.local)) {
+      session.clockSkewMs = offsets.utc;
+      bleLog.debug(
+        `Renpho ES-WBE28: Current Time ${hexData} fits neither UTC nor local time ` +
+          `(${describeOffsets(offsets)}); dating this session's stamps by the scale clock's offset`,
       );
     } else {
       bleLog.debug(
@@ -533,15 +518,32 @@ export class RenphoScaleAdapter
     this.s.cachedImpedance = 0;
     this.s.compositionDone = false;
     this.s.storedRecord = null;
-    this.s.cachedTimestamp =
-      flags & FLAG_TIMESTAMP
-        ? trustedScaleTime(parseSigDateTime(data, 3, this.clock()))
-        : undefined;
+    this.s.cachedTimestamp = flags & FLAG_TIMESTAMP ? this.scaleTime(data, 3) : undefined;
   }
 
   /** The scale clock as placed this session; local time until a live frame says otherwise. */
   private clock(): SigClock {
     return this.s.clock ?? 'local';
+  }
+
+  /**
+   * The host time of the SIG Date Time at `offset`: read by the placed clock,
+   * or moved by the clock's offset when the Current Time gave one (#569). For
+   * a stamp the offset moves into the future the offset does not hold, so it
+   * is read as local time, as without one. A stored record the offset moves
+   * into the last few minutes cannot be told from a live weigh-in.
+   */
+  private scaleTime(data: Buffer, offset: number): Date | undefined {
+    const skew = this.s.clockSkewMs;
+    if (this.s.clock || skew === undefined) {
+      return trustedScaleTime(parseSigDateTime(data, offset, this.clock()));
+    }
+    const asUtc = parseSigDateTime(data, offset, 'utc');
+    if (asUtc) {
+      const t = new Date(asUtc.getTime() - skew);
+      if (t.getTime() - Date.now() <= SKEW_FUTURE_SLACK_MS) return trustedScaleTime(t);
+    }
+    return trustedScaleTime(parseSigDateTime(data, offset, 'local'));
   }
 
   /**
@@ -561,7 +563,9 @@ export class RenphoScaleAdapter
    * routed them (D027).
    */
   private placeScaleClock(data: Buffer, flags: number, raw: number): void {
-    if (this.s.clock || !(flags & FLAG_TIMESTAMP)) return;
+    // A clock offset from the Current Time is a direct reading of the clock;
+    // the live frames' stamps run minutes ahead and could fit by chance.
+    if (this.s.clock || this.s.clockSkewMs !== undefined || !(flags & FLAG_TIMESTAMP)) return;
     const weighing = raw > 0 && (flags & FLAG_MEASURING) !== 0;
     const finalAfterWeighing = (flags & FLAG_FINAL) !== 0 && this.s.weighing;
     if (raw > 0 && !weighing && !finalAfterWeighing) return;
@@ -610,7 +614,7 @@ export class RenphoScaleAdapter
       if (off + size > n) break; // belongs to a later packet
       if (flag === 0x0002 && !this.s.cachedTimestamp) {
         // A weigh-in whose 0x2A9D carried no time can still be dated by this.
-        this.s.cachedTimestamp = trustedScaleTime(parseSigDateTime(data, off, this.clock()));
+        this.s.cachedTimestamp = this.scaleTime(data, off);
       }
       if (field === 'impedance' && this.s.cachedImpedance <= 0) {
         this.s.cachedImpedance = data.readUInt16LE(off) * 0.1;

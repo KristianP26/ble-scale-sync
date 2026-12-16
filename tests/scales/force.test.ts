@@ -86,19 +86,29 @@ describe('force_scale_adapter', () => {
     expect(isForced(forced)).toBe(true);
     expect(isForced(adapters.find((a) => a.name === 'QN Scale')!)).toBe(false);
 
+    // An AABB frame that is not settled yet: the right format, no reading.
+    const unsettled = Buffer.alloc(23);
+    unsettled[0] = 0xaa;
+    unsettled[1] = 0xbb;
+    unsettled[15] = 0x03;
     const unparseable: BleDeviceInfo = {
       localName: '',
       serviceUuids: [],
+      manufacturerData: { id: 0xffff, data: unsettled },
+    };
+    const real = adapters.find((a) => a.name === 'QN Scale')!;
+    expect(real.parseBroadcast!(unsettled)).toBeNull();
+    expect(hasParseableBroadcastSource(forced, unparseable)).toBe(false);
+    // The un-forced adapter keeps the cheap shortcut: a stable frame may follow.
+    expect(hasParseableBroadcastSource(real, unparseable)).toBe(true);
+
+    // Data in another format is no broadcast source for either (isBroadcastFrame).
+    const otherFormat: BleDeviceInfo = {
+      ...unparseable,
       manufacturerData: { id: 0x1234, data: Buffer.from('deadbeef', 'hex') },
     };
-    expect(hasParseableBroadcastSource(forced, unparseable)).toBe(false);
-    // The un-forced adapter keeps the cheap shortcut.
-    expect(
-      hasParseableBroadcastSource(
-        adapters.find((a) => a.name === 'QN Scale')!,
-        unparseable,
-      ),
-    ).toBe(true);
+    expect(hasParseableBroadcastSource(forced, otherFormat)).toBe(false);
+    expect(hasParseableBroadcastSource(real, otherFormat)).toBe(false);
   });
 
   it('still reports a broadcast source when the forced adapter can parse it', () => {

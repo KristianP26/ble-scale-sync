@@ -35,7 +35,7 @@ The **Bluetooth transport** option picks the radio: `local` (default, this host'
 
 With any transport but `local`:
 
-- the options that steer this host's adapter are left out of the config, and the log names any you set: `ble_adapter`, `auto_clear_stale_bond`, `preemptive_adapter_reset`, `adapter_privacy` and `pairing_retry_max_min`;
+- the options that steer this host's adapter are left out of the config, and the log names any you set: `ble_adapter`, `auto_clear_stale_bond`, `preemptive_adapter_reset`, `adapter_privacy`, `adapter_debug_keys` and `pairing_retry_max_min`;
 - the adapter reset at startup is skipped;
 - `scan_cooldown`, `idle_rescan_delay` and `no_reading_rescan_delay` do nothing, because the add-on listens all the time.
 
@@ -59,6 +59,7 @@ The add-on writes `/data/config.yaml` from these options on every start, so a ch
 | `auto_clear_stale_bond`           | `false`           | `ble.auto_clear_stale_bond`, [Beurer scales](/guide/scales/beurer)             |
 | `preemptive_adapter_reset`        | `true`            | `ble.preemptive_adapter_reset`, `local` only                                   |
 | `adapter_privacy`                 | `false`           | `ble.adapter_privacy`, [Beurer scales](/guide/scales/beurer#pairing)           |
+| `adapter_debug_keys`              | `false`           | `ble.adapter_debug_keys`, [Beurer scales](/guide/scales/beurer#keep-a-pairing-made-with-the-debug-key) |
 | `pairing_retry_max_min`           | `60`              | `ble.pairing_retry_max_min`, [Beurer scales](/guide/scales/beurer#pairing)     |
 | `esphome_proxy_host`, `esphome_proxy_port`, `esphome_proxy_encryption_key` | empty, `6053`, empty | `ble.esphome_proxy`, [ESPHome proxy](/guide/esphome-proxy) |
 | `mqtt_proxy_broker`               | `shared`          | `shared` uses the MQTT options below, `embedded` a broker in the add-on        |

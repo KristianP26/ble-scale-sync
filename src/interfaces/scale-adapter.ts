@@ -639,6 +639,18 @@ export interface BroadcastSource {
   parseBroadcast?(manufacturerData: Buffer): ScaleReading | null;
 
   /**
+   * True when the manufacturer data is in the format `parseBroadcast` reads,
+   * even if that one frame holds no reading yet (an unsettled weight). Only a
+   * dual-mode adapter that also has a GATT path needs it: without the hook any
+   * manufacturer data counts as a broadcast source, and the handlers wait for a
+   * broadcast that a scale advertising some other data never sends. Return
+   * false for data in another format so the device falls through to GATT. It
+   * decides between waiting and connecting only; the parse still decides
+   * whether a reading exists.
+   */
+  isBroadcastFrame?(manufacturerData: Buffer): boolean;
+
+  /**
    * Parse a settling weight from advertisement manufacturer data (#356).
    *
    * Called only for frames `parseBroadcast` returned null for, so an adapter

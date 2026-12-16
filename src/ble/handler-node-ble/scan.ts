@@ -371,6 +371,7 @@ export async function scanAndReadRaw(opts: ScanOptions): Promise<RawReading> {
     autoClearStaleBond,
     preemptiveAdapterReset,
     adapterPrivacy,
+    adapterDebugKeys,
     pairingRetryMaxMin,
   } = opts;
 
@@ -604,6 +605,7 @@ export async function scanAndReadRaw(opts: ScanOptions): Promise<RawReading> {
         bleAdapter,
         autoClearStaleBond,
         adapterPrivacy,
+        adapterDebugKeys,
         abortSignal,
         onLive: followConnect,
       });

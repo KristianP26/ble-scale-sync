@@ -44,6 +44,11 @@ export interface AppContext {
    * not switch the adapter's privacy off, so a reload must not look as if it did.
    */
   readonly adapterPrivacy: boolean;
+  /**
+   * `ble.adapter_debug_keys` (#566). Frozen for the same reason: switching it
+   * off at runtime would not switch the adapter's setting off.
+   */
+  readonly adapterDebugKeys: boolean;
   readonly esphomeProxy: EsphomeProxyConfig | undefined;
   readonly haBluetooth: HaBluetoothConfig | undefined;
   readonly signal: AbortSignal;
@@ -152,6 +157,7 @@ export function createAppContext(init: AppContextInit): AppContext {
     bleHandler: init.resolved.bleHandler,
     bleAdapter: init.resolved.bleAdapter,
     adapterPrivacy: init.resolved.adapterPrivacy,
+    adapterDebugKeys: init.resolved.adapterDebugKeys,
     esphomeProxy: init.resolved.esphomeProxy,
     haBluetooth: init.resolved.haBluetooth,
     signal: init.signal,

@@ -155,6 +155,7 @@ function makeCtx(users: UserConfig[], overrides: CtxOverrides = {}): AppContext 
     bleHandler: overrides.bleHandler ?? 'auto',
     bleAdapter: undefined,
     adapterPrivacy: false,
+    adapterDebugKeys: false,
     esphomeProxy: undefined,
     haBluetooth: undefined,
     signal: new AbortController().signal,
