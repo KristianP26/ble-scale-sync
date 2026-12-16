@@ -17,6 +17,10 @@ export const session: SessionFixture = {
   adapter: 'Beurer BF720/BF105',
   ...BF720_SETUP,
   scaleAuth: { pin: 1234, userIndex: 1, registerNewUser: true, provision: true },
+  persists: {
+    keys: ['writes'],
+    why: 'registrations (#566): after a registration that was not refused, the same scale and code get the consent from config in the rest of the run instead of another Register New User',
+  },
   traces: {
     'register-new-user-assigned-index': {
       provenance: 'characterization',

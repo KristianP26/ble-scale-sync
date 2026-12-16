@@ -1191,6 +1191,114 @@ describe('BeurerBf720Adapter', () => {
       }
     });
 
+    // #566: in continuous mode the next session is a minute away, and
+    // registering on each one gave a BF500 four new slots in three minutes.
+    describe('registration once per run (#566)', () => {
+      function regCtx(address = 'E7DB49F186DE', pin = 3752): ConnectionContext {
+        const ctx = ctxWith({});
+        Object.assign(ctx, { deviceAddress: address });
+        (ctx as unknown as { scaleAuth: Record<string, unknown> }).scaleAuth = {
+          pin,
+          userIndex: 1,
+          registerNewUser: true,
+        };
+        return ctx;
+      }
+      const ucpWrites = (ctx: ConnectionContext): string[] =>
+        (ctx.write as ReturnType<typeof vi.fn>).mock.calls
+          .filter((c) => c[0] === UCP)
+          .map((c) => Buffer.from(c[1] as number[]).toString('hex'));
+
+      async function nextSession(a: BeurerBf720Adapter, ctx: ConnectionContext): Promise<void> {
+        a.onSessionEnd!();
+        a.onSessionStart!();
+        await a.onConnected(ctx);
+        await settle();
+      }
+
+      it('consents with the config index instead of registering again', async () => {
+        const warn = vi.spyOn(bleLog, 'warn').mockImplementation(() => {});
+        try {
+          const a = makeAdapter();
+          await a.onConnected(regCtx());
+          await settle();
+          a.parseCharNotification(UCP, Buffer.from('20010104', 'hex'));
+          await settle();
+
+          const second = regCtx('e7:db:49:f1:86:de');
+          await nextSession(a, second);
+          // Consent `02 <index> <code LE>` to slot 1 from config, no Register New User.
+          expect(ucpWrites(second)).toEqual(['0201a80e']);
+          expect(warn.mock.calls.flat().join(' ')).toContain(
+            "a new user was already registered on this scale in this run (index 4), so no other one is. Set 'users[].beurer_user_index' to 4",
+          );
+        } finally {
+          warn.mockRestore();
+        }
+      });
+
+      it('does not register again when the first registration was never answered', async () => {
+        const warn = vi.spyOn(bleLog, 'warn').mockImplementation(() => {});
+        try {
+          const a = makeAdapter();
+          await a.onConnected(regCtx());
+          await settle();
+          const second = regCtx();
+          await nextSession(a, second);
+          expect(ucpWrites(second)).toEqual(['0201a80e']);
+          expect(warn.mock.calls.flat().join(' ')).toContain(
+            'a new user registration was already sent to this scale in this run, so no other one is',
+          );
+        } finally {
+          warn.mockRestore();
+        }
+      });
+
+      it('does not register again after a failed write the scale answered meanwhile', async () => {
+        const a = makeAdapter();
+        const first = regCtx();
+        vi.mocked(first.write).mockImplementation(async (uuid, data) => {
+          if (uuid === UCP && (data as number[])[0] === 0x01) {
+            a.parseCharNotification(UCP, Buffer.from('20010104', 'hex'));
+            throw new Error('GATT write failed');
+          }
+        });
+        await expect(a.onConnected(first)).rejects.toThrow('GATT write failed');
+        const second = regCtx();
+        await nextSession(a, second);
+        expect(ucpWrites(second)).toEqual(['0201a80e']);
+      });
+
+      it('registers again after the scale refused, which creates no slot', async () => {
+        const warn = vi.spyOn(bleLog, 'warn').mockImplementation(() => {});
+        try {
+          const a = makeAdapter();
+          await a.onConnected(regCtx());
+          await settle();
+          a.parseCharNotification(UCP, Buffer.from('200104', 'hex'));
+          await settle();
+          const second = regCtx();
+          await nextSession(a, second);
+          expect(ucpWrites(second)).toEqual(['01a80e']);
+        } finally {
+          warn.mockRestore();
+        }
+      });
+
+      it.each([
+        ['another scale', regCtx('C0FFEE000001')],
+        ['another code', regCtx('E7DB49F186DE', 1234)],
+      ])('registers on %s', async (_c, second) => {
+        const a = makeAdapter();
+        await a.onConnected(regCtx());
+        await settle();
+        a.parseCharNotification(UCP, Buffer.from('20010104', 'hex'));
+        await settle();
+        await nextSession(a, second);
+        expect(ucpWrites(second)[0]?.startsWith('01')).toBe(true);
+      });
+    });
+
     // #566: a slot the scale just created can hold defaults that look like a
     // real profile (made-up values below). Writing into it needs a consent for
     // it (PR #482, BF500), and provisioning then writes every field from config.
