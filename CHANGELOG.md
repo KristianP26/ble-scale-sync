@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.46.0](https://github.com/KristianP26/ble-scale-sync/compare/v1.45.0...v1.46.0) (2026-12-16)
+
+
+### Added
+
+* **ble:** keep pairings made with the public debug key ([ab89816](https://github.com/KristianP26/ble-scale-sync/commit/ab89816e4f8454b7ac3261787e585b5004a1ce95)), closes [#566](https://github.com/KristianP26/ble-scale-sync/issues/566)
+
+
+### Fixed
+
+* **beurer:** register a new user only once per scale per run ([9e72500](https://github.com/KristianP26/ble-scale-sync/commit/9e725000e680d9381981fd8010cfe2ae5a7a78cd)), closes [#566](https://github.com/KristianP26/ble-scale-sync/issues/566)
+* **ble:** connect to a QN scale whose manufacturer data is not an AABB broadcast ([c3b2c3a](https://github.com/KristianP26/ble-scale-sync/commit/c3b2c3a493d5472e676c5c7d289d3c104c3b3fbf)), closes [#569](https://github.com/KristianP26/ble-scale-sync/issues/569)
+* **qn:** read the nameless Renpho scale that has the QN pair over QN, not as an ES-WBE28 ([80723d8](https://github.com/KristianP26/ble-scale-sync/commit/80723d880f014ccfe9616152a9383508c07f6398)), closes [#569](https://github.com/KristianP26/ble-scale-sync/issues/569)
+* **renpho:** date ES-WBE28 stamps by the clock's offset when it keeps neither UTC nor local time ([c00fafd](https://github.com/KristianP26/ble-scale-sync/commit/c00fafd6218dfcdfa64e72967740b8efff48b207)), closes [#569](https://github.com/KristianP26/ble-scale-sync/issues/569)
+
 ## [1.45.0](https://github.com/KristianP26/ble-scale-sync/compare/v1.44.0...v1.45.0) (2026-12-14)
 
 
