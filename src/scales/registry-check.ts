@@ -32,11 +32,12 @@ export interface RegistryCheckResult {
 export const ORDERING_INVARIANTS: ReadonlyArray<readonly [string, string]> = [
   ['Senssun Fat Scale', 'QN Scale'],
   ['Eufy Smart Scale P2/P2 Pro', 'QN Scale'],
-  // QN outranks Renpho on the shared "renpho" name. On a nameless device only
-  // QN's hasSigConsent guard (qn-scale/matching.ts) keeps its fallback off the
-  // A-R003, whose GATT services (inferred from its handles) include 0xFFE0 /
-  // 0xFFF0, which it would otherwise claim ahead of Renpho (#507). Loosen that
-  // guard and this order hands the A-R003 to QN.
+  // QN outranks Renpho on the shared "renpho" name. On a nameless device QN's
+  // hasSigConsent guard (qn-scale/matching.ts) keeps its vendor-service
+  // fallback off the ES-WBE28 (#267) and the Beurer scales with a SIG stack.
+  // The nameless A-R003 (#507) and the scale of #569 are QN's on purpose, by
+  // the rule that asks for the whole characteristic set and the QN pair
+  // (claimsNamelessRenphoQn), and this order is what hands them to QN.
   ['QN Scale', 'Renpho ES-WBE28'],
   ['Beurer BF720/BF105', 'Xiaomi Mi Scale 2'],
   // A CH100 exposes the SIG body composition service 0x181B, which Mi Scale 2
@@ -74,10 +75,12 @@ export const ORDERING_INVARIANTS: ReadonlyArray<readonly [string, string]> = [
   // there, a change for other scales. Name claims that never overlap, so the
   // overlap check below cannot see it (#408).
   ['Renpho ES-WBE28', 'A&D UC-352BLE'],
-  // The nameless A-R003 has 0xFFF2 and no 0xFFF4 next to its SIG stack, which
-  // is what Inlife's characteristic rule claims. Renpho must stay above it, or
-  // every transport that resolves after discovery hands the scale to Inlife
-  // (#507). Custom on both sides, so the overlap check below is silent.
+  // 0xFFF2 without 0xFFF4 next to a SIG stack is what Inlife's characteristic
+  // rule claims. The A-R003 has it and is QN's now, so nothing nameless that
+  // Renpho claims carries it (0xFFE1 and 0xFFF2 are a QN pair), but the order
+  // stays: it still protects the named "renpho" device that Renpho takes on
+  // the consent pair (#507). Custom on both sides, so the overlap check below
+  // is silent.
   ['Renpho ES-WBE28', 'Inlife'],
   // The IF_B2 claims on its exact name, but the mqtt-proxy notify-char
   // fallback takes the highest-priority adapter whose notify characteristic

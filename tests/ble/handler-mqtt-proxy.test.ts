@@ -2254,8 +2254,8 @@ describe('handler-mqtt-proxy', () => {
 
     // #507: the nameless Renpho A-R003 connected with no cached advertisement.
     // Its 0xFFF2 without 0xFFF4 is Inlife's claim; the family characteristics
-    // keep it on the ES-WBE28 adapter, which reads it.
-    it('picks Renpho ES-WBE28 for the nameless A-R003 on an autonomous connect (#507)', async () => {
+    // and the QN pair give it to the QN adapter (#569).
+    it('picks QN Scale for the nameless A-R003 on an autonomous connect (#507, #569)', async () => {
       const infoSpy = vi.spyOn(bleLog, 'info').mockImplementation(() => {});
       vi.spyOn(bleLog, 'warn').mockImplementation(() => {});
       vi.spyOn(bleLog, 'error').mockImplementation(() => {});
@@ -2271,9 +2271,7 @@ describe('handler-mqtt-proxy', () => {
       const picked = infoSpy.mock.calls
         .map((c) => String(c[0]))
         .filter((l) => l.startsWith('Autonomous GATT connect from ESP32:'));
-      expect(picked).toEqual([
-        `Autonomous GATT connect from ESP32: Renpho ES-WBE28 (${AR003_ADDRESS})`,
-      ]);
+      expect(picked).toEqual([`Autonomous GATT connect from ESP32: QN Scale (${AR003_ADDRESS})`]);
       await watcher.stop();
     });
 
@@ -3316,14 +3314,18 @@ describe('handler-mqtt-proxy', () => {
       await watcher.stop();
     });
 
-    // #507: the nameless Renpho A-R003 over a host-initiated connect. Its
-    // advertisement claims it before connecting, and the characteristics keep
-    // it there instead of Inlife.
-    it('host-initiated GATT drives the nameless A-R003 with Renpho ES-WBE28 (#507)', async () => {
+    // #507, #569: the nameless Renpho A-R003 and the scale of #569 over a
+    // host-initiated connect. Their advertisement gives them to QN before
+    // connecting (and QN says it is no broadcast, so the connect goes out), and
+    // the characteristics keep them there instead of Inlife.
+    it.each([
+      ['A-R003 (#507)', AR003_MSD],
+      ['scale of #569', MSD_569],
+    ])('host-initiated GATT drives the nameless %s with QN Scale', async (_label, msd) => {
       const infoSpy = vi.spyOn(bleLog, 'info').mockImplementation(() => {});
-      const renpho = realAdapters.find((a) => a.name === 'Renpho ES-WBE28')!;
+      const qn = realAdapters.find((a) => a.name === 'QN Scale')!;
       const onConnected = vi.fn(async () => {});
-      renpho.onConnected = onConnected;
+      qn.onConnected = onConnected;
       const watcher = new ReadingWatcher(
         { ...MQTT_PROXY_CONFIG, auto_connect: false },
         [...realAdapters],
@@ -3354,19 +3356,19 @@ describe('handler-mqtt-proxy', () => {
             rssi: -60,
             services: ['181d'],
             manufacturer_id: 0xffff,
-            manufacturer_data: AR003_MSD.toString('hex'),
+            manufacturer_data: msd.toString('hex'),
           },
         ]),
       );
       await new Promise((r) => setTimeout(r, 80));
 
       const info = infoSpy.mock.calls.map((c) => String(c[0]));
-      expect(info).toContain(`Connecting via GATT proxy to Renpho ES-WBE28 (${AR003_ADDRESS})...`);
+      expect(info).toContain(`Connecting via GATT proxy to QN Scale (${AR003_ADDRESS})...`);
       expect(info.some((l) => l.includes('Re-resolved adapter after GATT discovery'))).toBe(false);
       expect(onConnected).toHaveBeenCalledTimes(1);
       infoSpy.mockRestore();
       // An own property over the prototype method; deleting it restores the lookup.
-      delete renpho.onConnected;
+      delete qn.onConnected;
       mockClient.publishAsync = origPublish;
       await watcher.stop();
     });

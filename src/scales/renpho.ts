@@ -17,8 +17,8 @@ import {
   type ScaleBodyComp,
 } from './body-comp-helpers.js';
 import { bleLog, normalizeUuid } from '../ble/types.js';
-import { qnCanRun } from './qn-scale/matching.js';
-import { ownAddressBytes, uuidClaimHits, type MatchDescriptor } from './match-descriptor.js';
+import { hasNamelessFamilyChars, qnCanRun } from './qn-scale/matching.js';
+import type { MatchDescriptor } from './match-descriptor.js';
 import { parseSigDateTime, trustedScaleTime, type SigClock } from './sig-wss.js';
 import { isHistoricalReading } from '../interfaces/reading-time.js';
 import { errMsg } from '../utils/error.js';
@@ -58,9 +58,11 @@ import { errMsg } from '../utils/error.js';
  * Mutual exclusion with QnScaleAdapter: RenphoScaleAdapter claims "renpho"
  * devices whose characteristics show the SIG consent pair and no QN pair, and,
  * before discovery, those that do NOT advertise the QN vendor services
- * (0xFFE0 / 0xFFF0). A device with no name at all (the Renpho A-R003, #507) is
- * claimed on the characteristics the family shares, or before discovery on its
- * advertisement. See matches().
+ * (0xFFE0 / 0xFFF0). A device with no name at all is claimed only on the
+ * characteristics the family shares and only without the QN pair (the ES-WBE28
+ * of #267). One with the QN pair, or advertising the A-R003 shape before
+ * discovery (the A-R003 of #507, the scale of #569), belongs to QnScaleAdapter.
+ * See matches().
  */
 
 // Standard SIG characteristics.
@@ -84,51 +86,6 @@ const CHR_CURRENT_TIME = uuid16(0x2a2b);
 // QN vendor service UUIDs (used for exclusion).
 const SVC_QN_T1 = 'ffe0';
 const SVC_QN_T2 = 'fff0';
-
-/**
- * What a nameless scale of this family must expose once its characteristics are
- * known: the consent pair, body composition, the vendor pair the handshake
- * writes and the vendor 0x2AFF profile write. The ES-WBE28 (#267 capture) and
- * the A-R003 (#507 log) both have all six. 0xFFF1 / 0xFFF2 are not required
- * because the ES-WBE28 lacks them. An ES-WBE28 firmware without 0xFFE2 and the
- * profile characteristics (tests/fixtures/renpho/es-wbe28-consent-only.ts) is
- * not claimed nameless; the consent pair alone is shared with Beurer.
- */
-const NAMELESS_FAMILY_CHARS = [
-  CHR_UCP,
-  CHR_WEIGHT,
-  CHR_BODYCOMP,
-  CHR_VENDOR_NOTIFY,
-  CHR_VENDOR_WRITE,
-  CHR_VENDOR_2AFF,
-];
-
-// The A-R003 advertisement (#507 log): company 0xFFFF, 17 bytes, the scale's
-// own address little-endian at [9..14]. The other bytes are not decoded.
-const AR003_COMPANY_ID = 0xffff;
-const AR003_MSD_LENGTH = 17;
-const AR003_ADDRESS_OFFSET = 9;
-
-/**
- * Whether a nameless advertisement is the A-R003's. QN scales also use company
- * 0xFFFF, with the address at [5..10] (a 17-byte one in #501) or an 0xAABB
- * header of 19 bytes or more, so the length and the echo offset together keep
- * them out. 0x181D is required whenever the transport reports advertised
- * services; node-ble reports none before connecting.
- */
-function isAr003Advertisement(device: BleDeviceInfo): boolean {
-  const msd = device.manufacturerData;
-  if (msd?.id !== AR003_COMPANY_ID || msd.data.length !== AR003_MSD_LENGTH) return false;
-  const services = device.serviceUuids ?? [];
-  if (services.length > 0 && !uuidClaimHits(['181d'], services)) return false;
-  const own = ownAddressBytes(device.address);
-  if (!own) return false;
-  const echoed = Buffer.from(msd.data.subarray(AR003_ADDRESS_OFFSET, AR003_ADDRESS_OFFSET + 6))
-    .reverse()
-    .toString('hex')
-    .toUpperCase();
-  return echoed === own;
-}
 
 // Vendor handshake, replayed verbatim from the app capture (writes to 0xFFE2).
 const HANDSHAKE: number[][] = [
@@ -307,15 +264,17 @@ export class RenphoScaleAdapter
 
   /**
    * Match "renpho" devices that are not QN-protocol scales, and the nameless
-   * Renpho A-R003.
+   * ES-WBE28.
    *
-   * A device with no name (the A-R003 advertises none, #507) is decided by its
-   * characteristics once they are known: all of NAMELESS_FAMILY_CHARS. The QN
-   * pair does not count against it there, because the A-R003 has 0xFFF1 /
-   * 0xFFF2 next to the SIG stack; QN's nameless fallback declines it on the
-   * SIG consent pair. Before discovery only its advertisement can claim it
-   * (isAr003Advertisement). Characteristics that miss the set win over a
-   * matching advertisement.
+   * A device with no name is decided by its characteristics, and only once they
+   * are known: all six of the family's (the consent pair, body composition, the
+   * vendor pair and 0x2AFF; see `hasNamelessFamilyChars`) and no QN pair. The
+   * ES-WBE28 of #267 is that. The scale of #569 has the six plus 0xFFF1 /
+   * 0xFFF2 and answers the QN handshake, so QN claims it (its
+   * `claimsNamelessRenphoQn`), on the characteristics or, before discovery, on
+   * its advertisement. The A-R003 (#507) has the same layout and goes the same
+   * way, unconfirmed: nobody has run the QN handshake on one yet. This adapter
+   * claims no nameless advertisement.
    *
    * For a "renpho" name, once the characteristics are known they decide (D-04).
    * The ES-WBE28 hosts its vendor 0xFFE1/0xFFE2 pair in a 0xFFE0 GATT service,
@@ -334,9 +293,7 @@ export class RenphoScaleAdapter
     const name = (device.localName || '').toLowerCase();
     const chars = (device.characteristicUuids || []).map((u) => normalizeUuid(u));
     if (!name) {
-      return chars.length > 0
-        ? NAMELESS_FAMILY_CHARS.every((c) => chars.includes(c))
-        : isAr003Advertisement(device);
+      return chars.length > 0 && hasNamelessFamilyChars(chars) && !qnCanRun(chars);
     }
     if (!name.includes('renpho')) return false;
 

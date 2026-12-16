@@ -14,7 +14,7 @@ The Renpho R-MSC04 (MorphoScan Nova) and newer ES-CS20M revisions on service 0x1
 | R-MSC04 (MorphoScan Nova) | `Renpho R-MSC04` | BMI estimate; the scale's own with `ble.rmsc04_profile_byte` |
 | ES-CS20M on service 0x1A10 | `ES-CS20M` | From the measured resistance |
 | ES-WBE28 | `Renpho ES-WBE28` | BMI estimate |
-| A-R003 (Experimental) | `Renpho ES-WBE28` | BMI estimate |
+| A-R003 (Experimental) | `QN Scale` | From the measured impedance |
 | ES-26BB-B | `Renpho ES-26BB` | From the measured impedance |
 
 ## Setup
@@ -90,6 +90,14 @@ Units that also have the characteristics AE01 and AE02 get the clock, the guest 
 After a weigh-in the scale sends the weight, the resistance it measured (0 in socks) and a BMI and body fat it computed for the guest profile. ble-scale-sync uses the weight and the resistance and computes body composition for the matched user. The scale's own BMI and body fat are not used. The connection stays up until the scale switches off, 30 seconds after the result at most.
 
 With `runtime.debug: true` every frame the scale sends is logged raw, including its reply to the profile.
+
+## A-R003
+
+Experimental. The A-R003 advertises no name. It has the QN characteristics next to the Bluetooth weight scale and body composition services, the layout of a Renpho scale that advertises `QN-Scale`, and ble-scale-sync reads it with the QN protocol. Each weigh-in has a live weight and the measured impedance, and body composition is calculated from the impedance. Body fat reads about 6 to 7 percentage points above the Renpho app's figure; see [Why are my body fat numbers different from the manufacturer's app?](/faq#why-are-my-body-fat-numbers-different-from-the-manufacturer-s-app).
+
+An ES-WBE28 has no QN characteristics. It stays on the `Renpho ES-WBE28` adapter, with or without a name, and exports the weight and the BMI estimate.
+
+To read an A-R003 as an ES-WBE28 instead, with the weight and the BMI estimate only, set `ble.force_scale_adapter: 'Renpho ES-WBE28'` together with `ble.scale_mac`. In the Home Assistant add-on it is the **Force scale adapter** option.
 
 ## Troubleshooting
 

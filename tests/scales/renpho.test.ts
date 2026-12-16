@@ -11,6 +11,7 @@ import {
   assertPayloadRanges,
 } from '../helpers/scale-test-utils.js';
 import {
+  ADVERT_569,
   AR003_ADVERT,
   AR003_ADVERT_NODE_BLE,
   AR003_CHARS,
@@ -165,54 +166,80 @@ describe('RenphoScaleAdapter', () => {
       expect(new QnScaleAdapter().matches(qn)).toBe(true);
     });
 
-    // #507: the A-R003 advertises no name (tests/helpers/renpho-a-r003.ts).
-    describe('nameless (Renpho A-R003, #507)', () => {
+    // #507, #569: the A-R003 advertises no name (tests/helpers/renpho-a-r003.ts)
+    // and has the QN pair next to the SIG stack, so QN claims it. The shape of the
+    // scale of #569 is the same; the claim itself is pinned on QN's side below
+    // and in qn-scale.test.ts. What stays Renpho's is the nameless device with
+    // the six characteristics and no QN pair (the ES-WBE28 of #267).
+    describe('nameless (Renpho A-R003, #507, #569)', () => {
+      const qn = new QnScaleAdapter();
       const withMsd = (data: Buffer) => ({
         ...AR003_ADVERT,
         manufacturerData: { id: 0xffff, data },
       });
 
-      it('claims the advertisement, with 0x181D or with no services reported (node-ble)', () => {
-        expect(makeAdapter().matches(AR003_ADVERT)).toBe(true);
-        expect(makeAdapter().matches(AR003_ADVERT_NODE_BLE)).toBe(true);
-        expect(makeAdapter().matches({ ...AR003_ADVERT, serviceUuids: [uuid16(0x181d)] })).toBe(
-          true,
-        );
+      it('declines the advertisement, with 0x181D or with no services reported (node-ble)', () => {
+        expect(makeAdapter().matches(AR003_ADVERT)).toBe(false);
+        expect(makeAdapter().matches(AR003_ADVERT_NODE_BLE)).toBe(false);
+        expect(makeAdapter().matches(ADVERT_569)).toBe(false);
       });
 
-      it('claims the characteristics: chars only (proxies) and with the services (noble, node-ble)', () => {
+      it('declines the six characteristics when the QN pair is there too', () => {
         const a = makeAdapter();
-        expect(a.matches({ ...AR003_ADVERT, characteristicUuids: AR003_CHARS })).toBe(true);
+        expect(a.matches({ ...AR003_ADVERT, characteristicUuids: AR003_CHARS })).toBe(false);
         expect(
           a.matches({
             ...AR003_ADVERT,
             serviceUuids: ['181d', ...AR003_SERVICES],
             characteristicUuids: AR003_CHARS,
           }),
-        ).toBe(true);
+        ).toBe(false);
         // mqtt-proxy autonomous connect without a cached advertisement.
         expect(
           a.matches({ localName: '', serviceUuids: [], characteristicUuids: AR003_CHARS }),
-        ).toBe(true);
+        ).toBe(false);
       });
 
-      it('claims a nameless ES-WBE28 on the #267 characteristics', () => {
-        expect(
-          makeAdapter().matches({
-            localName: '',
-            serviceUuids: [],
-            characteristicUuids: [...ALL_CHARS],
-          }),
-        ).toBe(true);
+      // The QN pair is notify 0xFFF1 or 0xFFE1 and write 0xFFF2 or 0xFFE3; 0xFFE1
+      // is one of the six, so a write half completes it.
+      it.each([
+        ['fff1 / fff2', [0xfff1, 0xfff2]],
+        ['fff1 / ffe3', [0xfff1, 0xffe3]],
+        ['ffe1 / fff2', [0xffe1, 0xfff2]],
+        ['ffe1 / ffe3', [0xffe1, 0xffe3]],
+      ])('declines the six characteristics with the QN pair %s, and QN claims them', (_l, pair) => {
+        const six = [0x2a9f, 0x2a9d, 0x2a9c, 0xffe1, 0xffe2, 0x2aff];
+        const device = {
+          localName: '',
+          serviceUuids: [],
+          characteristicUuids: [...new Set([...six, ...pair])].map(uuid16),
+        };
+        expect(makeAdapter().matches(device)).toBe(false);
+        expect(qn.matches(device)).toBe(true);
       });
 
-      // QN outranks Renpho, so these are what keep the A-R003 here (its
-      // hasSigConsent guard); registry-check.ts notes it at the QN > Renpho order.
-      it('leaves the A-R003 to Renpho: QN declines its advertisement and every shape after discovery', () => {
-        const qn = new QnScaleAdapter();
-        expect(qn.matches(AR003_ADVERT)).toBe(false);
+      // A transport can report the UUIDs dashed and in any case.
+      it('reads dashed, upper case characteristic UUIDs the same way', () => {
+        const dashed = AR003_CHARS.map((u) =>
+          `${u.slice(0, 8)}-${u.slice(8, 12)}-${u.slice(12, 16)}-${u.slice(16, 20)}-${u.slice(20)}`.toUpperCase(),
+        );
+        const device = { localName: '', serviceUuids: [], characteristicUuids: dashed };
+        expect(makeAdapter().matches(device)).toBe(false);
+        expect(qn.matches(device)).toBe(true);
+      });
+
+      it('claims a nameless ES-WBE28 on the #267 characteristics, and QN declines it', () => {
+        const device = { localName: '', serviceUuids: [], characteristicUuids: [...ALL_CHARS] };
+        expect(makeAdapter().matches(device)).toBe(true);
+        expect(qn.matches(device)).toBe(false);
+      });
+
+      it('hands the A-R003 to QN: its advertisement and every shape after discovery', () => {
+        expect(qn.matches(AR003_ADVERT)).toBe(true);
+        expect(qn.matches(AR003_ADVERT_NODE_BLE)).toBe(true);
+        expect(qn.matches({ ...AR003_ADVERT, serviceUuids: [uuid16(0x181d)] })).toBe(true);
         // The proxies: characteristics only.
-        expect(qn.matches({ ...AR003_ADVERT, characteristicUuids: AR003_CHARS })).toBe(false);
+        expect(qn.matches({ ...AR003_ADVERT, characteristicUuids: AR003_CHARS })).toBe(true);
         // noble: advertised and discovered services together.
         expect(
           qn.matches({
@@ -220,7 +247,7 @@ describe('RenphoScaleAdapter', () => {
             serviceUuids: ['181d', ...AR003_SERVICES],
             characteristicUuids: AR003_CHARS,
           }),
-        ).toBe(false);
+        ).toBe(true);
         // node-ble: discovered services only.
         expect(
           qn.matches({
@@ -228,7 +255,13 @@ describe('RenphoScaleAdapter', () => {
             serviceUuids: AR003_SERVICES,
             characteristicUuids: AR003_CHARS,
           }),
-        ).toBe(false);
+        ).toBe(true);
+      });
+
+      it('hands the scale of #569 to QN, the same shape with other manufacturer data', () => {
+        expect(qn.matches(ADVERT_569)).toBe(true);
+        expect(qn.matches({ ...ADVERT_569, characteristicUuids: AR003_CHARS })).toBe(true);
+        expect(qn.matches({ ...ADVERT_569, serviceUuids: [] })).toBe(true);
       });
 
       it.each([
@@ -236,70 +269,72 @@ describe('RenphoScaleAdapter', () => {
         ['no address', { address: undefined }],
         ['an address that is not a MAC (macOS)', { address: '<unknown>' }],
         ['services without 0x181D', { serviceUuids: ['181b'] }],
-      ])('declines the advertisement heard with %s', (_label, over) => {
-        expect(makeAdapter().matches({ ...AR003_ADVERT, ...over })).toBe(false);
+      ])('QN declines the advertisement heard with %s', (_label, over) => {
+        expect(qn.matches({ ...AR003_ADVERT, ...over })).toBe(false);
       });
 
-      it('declines the payload under another company id, or one byte longer or shorter', () => {
-        const a = makeAdapter();
+      it('QN declines the payload under another company id, or one byte longer or shorter', () => {
         expect(
-          a.matches({ ...AR003_ADVERT, manufacturerData: { id: 0x1a10, data: AR003_MSD } }),
+          qn.matches({ ...AR003_ADVERT, manufacturerData: { id: 0x1a10, data: AR003_MSD } }),
         ).toBe(false);
-        expect(a.matches(withMsd(Buffer.concat([AR003_MSD, Buffer.from([0x00])])))).toBe(false);
-        expect(a.matches(withMsd(AR003_MSD.subarray(0, 16)))).toBe(false);
-        expect(a.matches({ ...AR003_ADVERT, manufacturerData: undefined })).toBe(false);
+        expect(qn.matches(withMsd(Buffer.concat([AR003_MSD, Buffer.from([0x00])])))).toBe(false);
+        expect(qn.matches(withMsd(AR003_MSD.subarray(0, 16)))).toBe(false);
+        expect(qn.matches({ ...AR003_ADVERT, manufacturerData: undefined })).toBe(false);
       });
 
-      it('declines the address echoed in the forward order or at another offset', () => {
+      it('QN declines the address echoed in the forward order or at another offset', () => {
         const forward = Buffer.from(AR003_MSD);
         Buffer.from('020000000001', 'hex').copy(forward, 9);
-        expect(makeAdapter().matches(withMsd(forward))).toBe(false);
+        expect(qn.matches(withMsd(forward))).toBe(false);
         // The QN layout: the address little-endian at [5..10].
         const qnOffset = Buffer.from(AR003_MSD);
         qnOffset.fill(0, 9, 15);
         Buffer.from('010000000002', 'hex').copy(qnOffset, 5);
-        expect(makeAdapter().matches(withMsd(qnOffset))).toBe(false);
+        expect(qn.matches(withMsd(qnOffset))).toBe(false);
       });
 
       // #501: a QN CS10G advertises 17 bytes under 0xFFFF too, its address at
       // [5..10] (tests/fixtures/qn/cs10g-501.ts).
       it.each([[[]], [['ffe0']], [['181d']]])(
-        'declines the 17-byte CS10G advertisement without a name, services %j',
+        'both decline the 17-byte CS10G advertisement without a name, services %j',
         (serviceUuids) => {
-          expect(makeAdapter().matches({ ...ADVERT_501, localName: '', serviceUuids })).toBe(false);
+          const cs10g = { ...ADVERT_501, localName: '', serviceUuids };
+          expect(makeAdapter().matches(cs10g)).toBe(false);
+          // With 0xFFE0 QN claims it on its vendor service, as before.
+          expect(qn.matches(cs10g)).toBe(serviceUuids.includes('ffe0'));
         },
       );
 
+      // With the QN pair present, a nameless device that misses one of the six is
+      // left to whatever claims the rest: QN's advertisement rule does not step in
+      // once the characteristics are known.
       it.each([0x2a9f, 0x2a9d, 0x2a9c, 0xffe1, 0xffe2, 0x2aff].map((c) => [c.toString(16), c]))(
-        'declines the characteristics without 0x%s, even with the A-R003 advertisement',
+        'neither claims the characteristics without 0x%s, even with the A-R003 advertisement',
         (_hex, code) => {
-          expect(
-            makeAdapter().matches({
-              ...AR003_ADVERT,
-              characteristicUuids: ar003CharsWithout(code),
-            }),
-          ).toBe(false);
+          const device = { ...AR003_ADVERT, characteristicUuids: ar003CharsWithout(code) };
+          expect(makeAdapter().matches(device)).toBe(false);
+          expect(qn.matches(device)).toBe(false);
         },
       );
 
       // The shapes of false-match-resolution.test.ts: a nameless BF788 (#229) and
-      // the BF950 characteristics (#255), both without 0xFFE1 / 0xFFE2 / 0x2AFF.
+      // the BF950 characteristics (#255), both without 0xFFE1 / 0xFFE2 / 0x2AFF
+      // and without a QN pair, which is what keeps QN's claim off them.
       it('declines nameless Beurer BF788 and BF950 characteristics', () => {
-        const a = makeAdapter();
-        expect(
-          a.matches({
-            localName: '',
-            serviceUuids: [0x181b, 0x181d, 0x181c, 0xfff0].map(uuid16),
-            characteristicUuids: [0x2a9d, 0x2a9c, 0x2a9f, 0x2a9b].map(uuid16),
-          }),
-        ).toBe(false);
-        expect(
-          a.matches({
-            localName: '',
-            serviceUuids: [0x181b, 0x181d].map(uuid16),
-            characteristicUuids: [0x2a9d, 0x2a2f, 0xfaa1, 0xfaa2].map(uuid16),
-          }),
-        ).toBe(false);
+        const bf788 = {
+          localName: '',
+          serviceUuids: [0x181b, 0x181d, 0x181c, 0xfff0].map(uuid16),
+          characteristicUuids: [0x2a9d, 0x2a9c, 0x2a9f, 0x2a9b].map(uuid16),
+        };
+        const bf950 = {
+          localName: '',
+          serviceUuids: [0x181b, 0x181d].map(uuid16),
+          characteristicUuids: [0x2a9d, 0x2a2f, 0xfaa1, 0xfaa2].map(uuid16),
+        };
+        for (const device of [bf788, bf950]) {
+          expect(makeAdapter().matches(device)).toBe(false);
+          expect(qn.matches(device)).toBe(false);
+        }
       });
 
       it('declines an unrelated name with the A-R003 advertisement and characteristics', () => {
@@ -307,6 +342,14 @@ describe('RenphoScaleAdapter', () => {
         expect(a.matches({ ...AR003_ADVERT, localName: 'Yunmai ISM' })).toBe(false);
         expect(
           a.matches({ ...AR003_ADVERT, localName: 'Yunmai ISM', characteristicUuids: AR003_CHARS }),
+        ).toBe(false);
+        expect(qn.matches({ ...AR003_ADVERT, localName: 'Yunmai ISM' })).toBe(false);
+        expect(
+          qn.matches({
+            ...AR003_ADVERT,
+            localName: 'Yunmai ISM',
+            characteristicUuids: AR003_CHARS,
+          }),
         ).toBe(false);
       });
 

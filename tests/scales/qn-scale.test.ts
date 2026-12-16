@@ -26,6 +26,8 @@ import type { Trace } from '../helpers/replay/trace.js';
 import { evaluateAdvertisement } from '../../src/ble/advertisement.js';
 import { ADVERT_501 } from '../fixtures/qn/cs10g-501.js';
 import { ADVERT_569, MSD_569 } from '../helpers/renpho-a-r003.js';
+import { session as session569 } from '../fixtures/qn/elis-569.js';
+import { session as session569v145 } from '../fixtures/qn/elis-569-v145.js';
 import { session as noInfoSession } from '../fixtures/qn/no-info.js';
 import { session as graceSession } from '../fixtures/qn/es26m-213-grace.js';
 import {
@@ -5662,6 +5664,38 @@ describe('infoDynamicPackage (#530)', () => {
     noLength[1] = 0x00;
     expect(infoDynamicPackage(noLength)).toBeNull();
   });
+});
+
+// #569: the QN sessions of the Renpho scale that also advertises with no name,
+// from the reporter's DEBUG logs (tests/fixtures/qn/elis-569.ts). The adapter is
+// named by the fixture, so this is the session the matching change opens to
+// that scale, not proof of the matching (qn-scale matching tests and
+// registry-collision.test.ts are).
+describe('Renpho SIG scale over QN, captured (#569)', () => {
+  it.each([
+    ['2026-12-13', session569, '569-nameless-renpho-qn-weigh-in', 82.85, 502, '2008001096b132b1'],
+    [
+      '2026-12-14',
+      session569v145,
+      '569-nameless-renpho-qn-weigh-in-v145',
+      83.45,
+      508,
+      '20080034f2b23232',
+    ],
+  ])(
+    'reads the weight and the resistance of %s and writes the host clock as logged',
+    async (_day, fixture, key, weight, impedance, timeSync) => {
+      const r = await replaySession(freshAdapter(fixture), fixture.traces[key], fixture);
+      expect(r.settled.by).toBe('reading');
+      expect(r.reading).toEqual({ weight, impedance });
+      // The 0x20 write of the log, byte for byte: UTC seconds since 2000 at the
+      // first notification.
+      expect(r.writes.filter((w) => w.hex.startsWith('2008')).map((w) => w.hex)).toEqual([
+        timeSync,
+      ]);
+      expect(r.payload?.impedance).toBe(impedance);
+    },
+  );
 });
 
 // #530: the whole weigh-in of an Arboleaf CS10K, from the reporter's DEBUG log

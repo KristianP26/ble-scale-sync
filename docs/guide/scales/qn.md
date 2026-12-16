@@ -14,6 +14,7 @@ The QN protocol runs on many Renpho, Arboleaf, FITINDEX, GE and Sencor scales an
 - Arboleaf CS10K with eight electrodes. It sends a 20-byte scale-info frame and weighs in like the 19-byte dialect.
 - GE CS 10 G ("Fit Plus") and rebadges (20-byte extended dialect).
 - Arboleaf CS10E and CS10G with eight electrodes (20-byte extended dialect).
+- Renpho scales that advertise `QN-Scale` or no name and have Bluetooth weight and body composition services next to the QN characteristics, such as the A-R003 (Experimental). See [Renpho scales](./renpho#a-r003).
 
 Some ES-CS20M and Elis 1 units never accept a connection. ble-scale-sync then reads the weight from the broadcast and estimates body composition from BMI, because the broadcast carries no impedance. To see whether a unit is connectable, run `ble-scale-sync diagnose <MAC>` (`npm run diagnose -- <MAC>` from a clone).
 

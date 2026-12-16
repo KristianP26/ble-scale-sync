@@ -4,6 +4,7 @@ import { normalizeUuid, POST_READING_RECONNECT_MS } from '../../../src/ble/types
 import { M1690_PROTOCOL_VERSION_REPLY } from '../../helpers/yunmai-m1690.js';
 import { MI2_422_CHAR_UUIDS, MI2_LIGHT_STABLE } from '../../helpers/mi-scale-2-422.js';
 import { MI2_537_REMOVED, MI2_537_WEIGH_IN } from '../../helpers/mi-scale-2-537.js';
+import { AR003_ADDRESS, AR003_CHARS, MSD_569 } from '../../helpers/renpho-a-r003.js';
 import type {
   ScaleAdapter,
   ScaleReading,
@@ -1273,6 +1274,64 @@ describe('ReadingWatcher advertisement-read scales are never connected (#537)', 
     } finally {
       endSessionChars?.();
       await vi.waitFor(() => expect(closeSpy).toHaveBeenCalledTimes(1));
+      await watcher.stop();
+    }
+  });
+});
+
+// #569: the scale advertises the same 17-byte manufacturer data and 0x181D with
+// the name QN-Scale in some weigh-ins and without it in others. The adapter must
+// not depend on which one arrived, and its GATT session has to open for both.
+describe('ReadingWatcher scale with and without a name (#569)', () => {
+  type Pool = { emitAdvert: (info: BleDeviceInfo, mac: string) => void };
+  const nameless: BleDeviceInfo = {
+    localName: '',
+    address: AR003_ADDRESS,
+    serviceUuids: [normalizeUuid('181d')],
+    manufacturerData: { id: 0xffff, data: MSD_569 },
+  };
+  const named: BleDeviceInfo = { ...nameless, localName: 'QN-Scale' };
+  const lines = (spy: ReturnType<typeof vi.spyOn>): string[] =>
+    spy.mock.calls.map((c: unknown[]) => String(c[0]));
+
+  let info: ReturnType<typeof vi.spyOn>;
+  let debug: ReturnType<typeof vi.spyOn>;
+  let warn: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    closeSpy.mockClear();
+    connectGattSpy.mockClear();
+    info = vi.spyOn(bleLog, 'info').mockImplementation(() => {});
+    debug = vi.spyOn(bleLog, 'debug').mockImplementation(() => {});
+    warn = vi.spyOn(bleLog, 'warn').mockImplementation(() => {});
+    sessionChars = AR003_CHARS;
+  });
+
+  afterEach(() => {
+    sessionChars = null;
+    endSessionChars = null;
+    info.mockRestore();
+    debug.mockRestore();
+    warn.mockRestore();
+  });
+
+  it('opens GATT with QN Scale whether the advertisement came nameless, named or nameless again', async () => {
+    const watcher = new ReadingWatcher(config, [...registry]);
+    await watcher.start();
+    const pool = (watcher as unknown as { pool: Pool }).pool;
+    try {
+      for (const [i, advert] of [nameless, named, nameless].entries()) {
+        // A nameless event after a named one gets the cached name, as in the log.
+        pool.emitAdvert(advert, AR003_ADDRESS);
+        await vi.waitFor(() => expect(connectGattSpy).toHaveBeenCalledTimes(i + 1));
+        endSessionChars?.();
+        await vi.waitFor(() => expect(closeSpy).toHaveBeenCalledTimes(i + 1));
+      }
+      expect(lines(info).filter((l) => l.startsWith('Matched:'))).toEqual(
+        Array(3).fill(`Matched: QN Scale (${AR003_ADDRESS}); opening GATT via ESPHome proxy`),
+      );
+      expect(lines(info).filter((l) => l.includes('Re-resolved'))).toEqual([]);
+    } finally {
       await watcher.stop();
     }
   });

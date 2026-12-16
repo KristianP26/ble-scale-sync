@@ -7,6 +7,7 @@ import { uuid16 } from '../../src/scales/body-comp-helpers.js';
 import type { BleDeviceInfo } from '../../src/interfaces/scale-adapter.js';
 import { M1690_ADVERT, M1690_FE95_PID_018E } from '../helpers/yunmai-m1690.js';
 import {
+  ADVERT_569,
   AR003_ADVERT,
   AR003_ADVERT_NODE_BLE,
   AR003_ADDRESS,
@@ -487,21 +488,33 @@ describe('AC 27 advertisements (#458, #462, #466)', () => {
   });
 });
 
-// Renpho A-R003 (#507): no name, 0x181D, and 17 bytes under company 0xFFFF
-// with the scale's address little-endian at [9..14] (tests/helpers/renpho-a-r003.ts).
-// The paths that pick before connecting and never re-resolve (the ESPHome
-// single-shot scan, noble auto-discovery) keep this pick.
+// Renpho A-R003 (#507) and the scale of #569: no name, 0x181D, and 17 bytes
+// under company 0xFFFF with the scale's address little-endian at [9..14]
+// (tests/helpers/renpho-a-r003.ts). The paths that pick before connecting and
+// never re-resolve (the ESPHome single-shot scan, noble auto-discovery) keep
+// this pick, and it is QN's: the scale of #569 answers the QN handshake.
 const RENPHO = 'Renpho ES-WBE28';
+const QN = 'QN Scale';
 const AR003_ADVERTS: Array<{ label: string; info: BleDeviceInfo; expected: string | undefined }> = [
   {
     label: 'A-R003 with its advertised 0x181D (proxies, noble on Linux and Windows)',
     info: AR003_ADVERT,
-    expected: RENPHO,
+    expected: QN,
   },
   {
     label: 'A-R003 on node-ble with scale_mac (no advertised services)',
     info: AR003_ADVERT_NODE_BLE,
-    expected: RENPHO,
+    expected: QN,
+  },
+  {
+    label: 'the nameless scale of #569 with its advertised 0x181D',
+    info: ADVERT_569,
+    expected: QN,
+  },
+  {
+    label: 'the scale of #569 as it advertises the name',
+    info: { ...ADVERT_569, localName: 'QN-Scale' },
+    expected: QN,
   },
   // CoreBluetooth hides the address, so nothing checks the echo there.
   {
@@ -537,9 +550,13 @@ describe('nameless Renpho A-R003 advertisements (#507)', () => {
     expect(resolveAdapter(info, adapters)?.name).toBe(expected);
   });
 
-  it('is claimed by Renpho and the generic fallback only', () => {
+  it('is claimed by QN and the generic fallback only', () => {
     expect(adapters.filter((a) => a.matches(AR003_ADVERT)).map((a) => a.name)).toEqual([
-      RENPHO,
+      QN,
+      'Standard GATT (BCS/WSS)',
+    ]);
+    expect(adapters.filter((a) => a.matches(ADVERT_569)).map((a) => a.name)).toEqual([
+      QN,
       'Standard GATT (BCS/WSS)',
     ]);
   });
@@ -890,31 +907,39 @@ const POST_DISCOVERY: PostDiscoveryCase[] = [
     expected: 'Yunmai',
   },
   // Renpho A-R003 (#507), characteristics from the log, services a hypothesis
-  // (tests/helpers/renpho-a-r003.ts). Inlife claims its 0xFFF2 without 0xFFF4,
-  // and QN's nameless fallback its discovered 0xFFE0 / 0xFFF0.
+  // (tests/helpers/renpho-a-r003.ts). The scale of #569 has the same 27
+  // characteristics. Inlife claims its 0xFFF2 without 0xFFF4, and QN's nameless
+  // fallback its discovered 0xFFE0 / 0xFFF0; with all six of the family's
+  // characteristics and the QN pair QN claims it, on every transport.
   {
     label: 'A-R003 over the ESPHome proxy or mqtt-proxy host-initiated (characteristics only)',
     advertised: AR003_ADVERT,
     gatt: { characteristicUuids: AR003_CHARS },
-    expected: RENPHO,
+    expected: QN,
+  },
+  {
+    label: 'the scale of #569 over the ESPHome proxy, nameless (characteristics only)',
+    advertised: ADVERT_569,
+    gatt: { characteristicUuids: AR003_CHARS },
+    expected: QN,
   },
   {
     label: 'A-R003 mqtt-proxy autonomous connect, no cached advertisement',
     advertised: { localName: '', address: AR003_ADDRESS, serviceUuids: [] },
     gatt: { characteristicUuids: AR003_CHARS },
-    expected: RENPHO,
+    expected: QN,
   },
   {
     label: 'A-R003 on noble with scale_mac (services known)',
     advertised: AR003_ADVERT,
     gatt: { serviceUuids: AR003_SERVICES, characteristicUuids: AR003_CHARS },
-    expected: RENPHO,
+    expected: QN,
   },
   {
     label: 'A-R003 on noble with scale_mac on macOS (no address)',
     advertised: { ...AR003_ADVERT, address: undefined },
     gatt: { serviceUuids: AR003_SERVICES, characteristicUuids: AR003_CHARS },
-    expected: RENPHO,
+    expected: QN,
   },
   {
     label: 'A-R003 on node-ble with scale_mac (services unknown)',
@@ -924,6 +949,27 @@ const POST_DISCOVERY: PostDiscoveryCase[] = [
       characteristicUuids: AR003_CHARS,
       advertisedServicesKnown: false,
     },
+    expected: QN,
+  },
+  // The scale of #569 as it advertises the name: QN before and after discovery.
+  {
+    label: 'the scale of #569 with the name QN-Scale over the ESPHome proxy',
+    advertised: { ...ADVERT_569, localName: 'QN-Scale' },
+    gatt: { characteristicUuids: AR003_CHARS },
+    expected: QN,
+  },
+  // The nameless ES-WBE28 of #267 has the six characteristics without the QN
+  // pair, so it stays with Renpho, on a proxy and on noble.
+  {
+    label: 'nameless ES-WBE28 (#267 characteristics) over a proxy stays Renpho',
+    advertised: { localName: '', serviceUuids: ['181b', '181d'] },
+    gatt: { characteristicUuids: WBE28_CHARS },
+    expected: RENPHO,
+  },
+  {
+    label: 'nameless ES-WBE28 (#267 characteristics) on noble stays Renpho',
+    advertised: { localName: '', serviceUuids: ['181b', '181d'] },
+    gatt: { serviceUuids: WBE28_GATT_SERVICES, characteristicUuids: WBE28_CHARS },
     expected: RENPHO,
   },
   // A partial discovery misses the set, and the scale falls to the adapter
