@@ -217,6 +217,12 @@ export interface ScanOptions {
    */
   adapterPrivacy?: boolean;
   /**
+   * Run `btmgmt debug-keys on` right before each connect, so a pairing made
+   * with the public debug key is kept for every device on the adapter
+   * (`ble.adapter_debug_keys`, #566). Never blocks the connect. node-ble only.
+   */
+  adapterDebugKeys?: boolean;
+  /**
    * Longest wait, in minutes, before a bonding scale whose pairing nobody
    * confirmed is connected again (`ble.pairing_retry_max_min`, #471, D063).
    * Undefined means the handler's default; 0 never holds it back. node-ble only.

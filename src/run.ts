@@ -261,6 +261,11 @@ export async function run(argv: readonly string[]): Promise<void> {
         'ble.adapter_privacy only applies to the built-in Linux BlueZ transport (node-ble); ignored.',
       );
     }
+    if (ctx.adapterDebugKeys && resolveHandlerKey(ctx.bleHandler) !== 'node-ble') {
+      log.warn(
+        'ble.adapter_debug_keys only applies to the built-in Linux BlueZ transport (node-ble); ignored.',
+      );
+    }
     if (
       (ctx.config.runtime?.no_reading_rescan_delay ?? 0) > 0 &&
       (!initialResolved.continuousMode || resolveHandlerKey(ctx.bleHandler) !== 'node-ble')

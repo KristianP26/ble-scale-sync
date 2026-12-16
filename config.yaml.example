@@ -23,6 +23,7 @@ version: 1
 #   pairing_retry_max_min: 60         # Linux node-ble: longest wait before asking again after an unconfirmed pairing (0 = every scan)
 #   preemptive_adapter_reset: false   # Linux node-ble: skip the btmgmt power-cycle after each session (default true; a link stuck in BlueZ is still recovered)
 #   adapter_privacy: true             # Linux node-ble: LE privacy so Beurer scales keep the pairing (adapter-wide, see docs)
+#   adapter_debug_keys: true          # Linux node-ble: keep pairings made with the public debug key, for every device on the adapter (Beurer BF500; see docs)
 #   qn_protocol_byte: 0               # QN scales only: 0 to 255, see below
 #
 # scale_mac: omit for auto-discovery. On macOS, use the CoreBluetooth UUID.

@@ -17,6 +17,8 @@ export interface BtmgmtRun {
   out: string;
   /** Why the process itself failed (spawn error, non-zero exit, timeout), never its argv. */
   failure?: string;
+  /** The signal fired before or during the run: not a failure of btmgmt itself. */
+  aborted?: boolean;
 }
 
 function redact(s: string, irk: string | undefined): string {
@@ -28,18 +30,31 @@ function redact(s: string, irk: string | undefined): string {
  * Run btmgmt and never throw. The exit status means little: btmgmt exits 0 when
  * the kernel rejects a setting (setting_rsp in bluez client/mgmt.c), so callers
  * check the result with a separate `info`.
+ *
+ * With a `signal`, an abort kills the process and resolves `aborted`, so a
+ * shutdown does not wait out BTMGMT_TIMEOUT_MS. An already aborted signal
+ * starts nothing.
  */
-export function runBtmgmt(args: string[], irk?: string): Promise<BtmgmtRun> {
+export function runBtmgmt(args: string[], irk?: string, signal?: AbortSignal): Promise<BtmgmtRun> {
+  if (signal?.aborted) {
+    return Promise.resolve({ out: '', failure: 'btmgmt aborted', aborted: true });
+  }
   return new Promise((resolve) => {
     try {
       execFile(
         'btmgmt',
         args,
-        { timeout: BTMGMT_TIMEOUT_MS, encoding: 'utf8' },
+        { timeout: BTMGMT_TIMEOUT_MS, encoding: 'utf8', signal },
         (err, stdout, stderr) => {
           const out = redact(stripAnsi(`${stdout ?? ''}${stderr ?? ''}`), irk);
           if (!err) {
             resolve({ out });
+            return;
+          }
+          // Before the `killed` mapping: an abort kills the process too, and
+          // must not be reported as a timeout.
+          if (signal?.aborted) {
+            resolve({ out, failure: 'btmgmt aborted', aborted: true });
             return;
           }
           // NOT err.message or err.cmd: both carry the whole command line.
@@ -59,10 +74,13 @@ export function runBtmgmt(args: string[], irk?: string): Promise<BtmgmtRun> {
   });
 }
 
-export async function readBtmgmtSettings(index: number): Promise<BtmgmtSettings | undefined> {
-  const res = await runBtmgmt(['--index', String(index), 'info']);
+export async function readBtmgmtSettings(
+  index: number,
+  signal?: AbortSignal,
+): Promise<BtmgmtSettings | undefined> {
+  const res = await runBtmgmt(['--index', String(index), 'info'], undefined, signal);
   const settings = parseBtmgmtSettings(res.out);
-  if (!settings) {
+  if (!settings && !res.aborted) {
     bleLog.debug(
       `btmgmt info for hci${index} had no settings: ${res.failure ?? btmgmtErrorLine(res.out) ?? 'empty output'}`,
     );

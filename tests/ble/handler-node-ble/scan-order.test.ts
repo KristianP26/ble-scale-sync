@@ -93,7 +93,7 @@ let holdNextReading: Promise<void> | null = null;
 const pairingTargets: (() => { pin?: number; mac?: string })[] = [];
 
 /** Every context handed to connectWithRecovery, newest last. */
-const connectContexts: { adapterPrivacy?: boolean }[] = [];
+const connectContexts: { adapterPrivacy?: boolean; adapterDebugKeys?: boolean }[] = [];
 
 /** Requests the agent handled per scale, keyed by the bare upper-case hex of its MAC (#471). */
 const prompts = new Map<string, number>();
@@ -193,7 +193,7 @@ let onConnect: (() => void) | undefined;
 
 vi.mock('../../../src/ble/handler-node-ble/connect.js', () => ({
   connectWithRecovery: record('connectWithRecovery', async (ctx: unknown) => {
-    connectContexts.push(ctx as { adapterPrivacy?: boolean });
+    connectContexts.push(ctx as { adapterPrivacy?: boolean; adapterDebugKeys?: boolean });
     onConnect?.();
     if (connectFails) throw new Error('le-connection-abort-by-local');
     const thrown = connectThrows;
@@ -1083,6 +1083,53 @@ describe('scanAndReadRaw with ble.adapter_privacy (#417)', () => {
     const seen = await runWith({});
     expect(ctl.calls).toEqual([]);
     expect(seen).toContain('connectWithRecovery');
+  });
+});
+
+describe('scanAndReadRaw with ble.adapter_debug_keys (#566)', () => {
+  beforeEach(() => {
+    calls.length = 0;
+    _resetDeviceCacheForTests();
+    _resetSessionAdvertForTests();
+    ctl = makeController();
+    connectContexts.length = 0;
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function runWith(extra: { adapterDebugKeys?: boolean; targetMac?: string }): Promise<void> {
+    const promise = scanAndReadRaw({
+      targetMac: 'AA:BB:CC:DD:EE:FF',
+      adapters: [makeAdapter()],
+      profile: defaultProfile(),
+      ...extra,
+    });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await promise;
+  }
+
+  it('hands the flag to connectWithRecovery, which checks right before each connect', async () => {
+    await runWith({ adapterDebugKeys: true });
+    expect(connectContexts.at(-1)?.adapterDebugKeys).toBe(true);
+  });
+
+  it('hands it over in auto-discovery too', async () => {
+    await runWith({ adapterDebugKeys: true, targetMac: undefined });
+    expect(calls).toContain('autoDiscover');
+    expect(connectContexts.at(-1)?.adapterDebugKeys).toBe(true);
+  });
+
+  it('leaves it unset without the option, and scan.ts itself runs no btmgmt', async () => {
+    await runWith({});
+    expect(connectContexts.at(-1)?.adapterDebugKeys).toBeUndefined();
+    expect(ctl.calls).toEqual([]);
+  });
+
+  it('does not run btmgmt itself even with the option: the check belongs to connectWithRecovery', async () => {
+    await runWith({ adapterDebugKeys: true });
+    expect(ctl.calls).toEqual([]);
   });
 });
 

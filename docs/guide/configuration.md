@@ -75,6 +75,7 @@ ble:
 | `pairing_retry_max_min`      | `60`           | Longest wait in minutes, 0 to 1440, before asking again for a pairing nobody accepted on the scale. `0` asks on every scan. Linux built-in Bluetooth, continuous mode only; a single run asks once. See [Beurer and Sanitas](./scales/beurer). |
 | `preemptive_adapter_reset`   | `true`         | Power-cycle the adapter with `btmgmt` after every GATT session, against a stuck-discovery state on some Raspberry Pi adapters. Linux built-in Bluetooth only. See [Troubleshooting](/troubleshooting#ble-discovery-stops-working-after-hours-bluez-stuck-state). |
 | `adapter_privacy`            | `false`        | Turn on LE privacy on the whole adapter, so pairing hands the scale a host identity key. For Beurer scales that ask for a new pairing before every weigh-in. Linux built-in Bluetooth only. See [Beurer and Sanitas](./scales/beurer#pairing). |
+| `adapter_debug_keys`         | `false`        | Keep pairings made with Bluetooth's public debug key, for a scale such as the Beurer BF500 that asks for a code on every connection. It keeps debug-key pairings of every device on the adapter. Linux built-in Bluetooth only. See [Beurer and Sanitas](./scales/beurer#keep-a-pairing-made-with-the-debug-key). |
 | `proxy_liveness_timeout_min` | `30`           | Minutes without any advertisement, from any device, after which a proxy transport is treated as stuck and the process exits for its supervisor to restart it. `0` disables. Proxy transports only. |
 | `mqtt_proxy`                 | (none)         | Required with `handler: mqtt-proxy`. See [ESP32 BLE proxy](./esp32-proxy). |
 | `esphome_proxy`              | (none)         | Required with `handler: esphome-proxy`. See [ESPHome Bluetooth proxy](./esphome-proxy). |
@@ -228,7 +229,7 @@ In continuous mode the app reloads `config.yaml` when the file changes and appli
 | `ble.auto_clear_stale_bond`, `pairing_retry_max_min`, `preemptive_adapter_reset` | Reload | |
 | `ble.qn_*`, `ble.rmsc04_profile_byte` | Reload | |
 | `ble.proxy_liveness_timeout_min` | Reload | From the next advertisement wait. |
-| `ble.handler`, `adapter`, `noble_driver`, `adapter_privacy`, `force_scale_adapter` | Restart | |
+| `ble.handler`, `adapter`, `noble_driver`, `adapter_privacy`, `adapter_debug_keys`, `force_scale_adapter` | Restart | |
 | `ble.mqtt_proxy.*`, `ble.esphome_proxy.*`, `ble.ha_bluetooth.*` | Restart | Every field. |
 | `runtime.continuous_mode`, `retry_failed_exports`, `watchdog_max_consecutive_failures`, `watch_config` | Restart | |
 

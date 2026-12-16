@@ -58,7 +58,8 @@
     "watchdogMaxFailures": 10,
     "watchConfig": true,
     "bleHandler": "auto",
-    "adapterPrivacy": false
+    "adapterPrivacy": false,
+    "adapterDebugKeys": false
   },
   "adapterRuntime": {
     "scaleMac": "AA:BB:CC:DD:EE:02",

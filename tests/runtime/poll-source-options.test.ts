@@ -117,6 +117,20 @@ describe('PollReadingSource ble.pairing_retry_max_min (#471)', () => {
   });
 });
 
+describe('PollReadingSource ble.adapter_debug_keys (#566)', () => {
+  beforeEach(() => {
+    scanAndReadRaw.mockReset();
+    scanAndReadRaw.mockResolvedValue({ weight: 80, impedance: 500 });
+  });
+
+  it('passes the start-up value, not the live config, since the key is restart-required', async () => {
+    const ctx = { ...makeCtx({ adapter_debug_keys: false }), adapterDebugKeys: true } as Ctx;
+    expect((await optionsFor(ctx)).adapterDebugKeys).toBe(true);
+    const off = { ...makeCtx({ adapter_debug_keys: true }), adapterDebugKeys: false } as Ctx;
+    expect((await optionsFor(off)).adapterDebugKeys).toBe(false);
+  });
+});
+
 describe('PollReadingSource ble.adapter_privacy (#417)', () => {
   beforeEach(() => {
     scanAndReadRaw.mockReset();

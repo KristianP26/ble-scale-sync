@@ -257,6 +257,36 @@ describe('add-on option adapter_privacy (#417)', () => {
   });
 });
 
+describe('add-on option adapter_debug_keys (#566)', () => {
+  const SCHEMA = (
+    parse(lf(readFileSync('ble-scale-sync-addon/config.yaml', 'utf8'))) as {
+      schema: Record<string, unknown>;
+    }
+  ).schema;
+
+  it('is an add-on option, off by default, validated as a boolean', () => {
+    expect(MANIFEST.options).toHaveProperty('adapter_debug_keys', false);
+    expect(SCHEMA).toHaveProperty('adapter_debug_keys', 'bool?');
+    expect(TRANSLATIONS.configuration).toHaveProperty('adapter_debug_keys');
+  });
+
+  it('is read with opt_bool and written into the ble block only when true', () => {
+    expect(RUN_SH).toMatch(/^ {2}ADAPTER_DEBUG_KEYS=\$\(opt_bool adapter_debug_keys\)$/m);
+    expect(RUN_SH).toContain(
+      '[ "$ADAPTER_DEBUG_KEYS" = "true" ] && echo "  adapter_debug_keys: true" >> "$FRESH"',
+    );
+  });
+
+  it('is named as ignored in custom config mode', () => {
+    expect(customConfigBranch()).toMatch(/for _qn in [^;]*\badapter_debug_keys\b[^;]*; do/);
+  });
+
+  it('is reset for a proxy transport and named in the note', () => {
+    expect(RUN_SH).toContain('ADAPTER_DEBUG_KEYS=false');
+    expect(RUN_SH).toContain('}adapter_debug_keys"');
+  });
+});
+
 describe('add-on option pairing_retry_max_min (#471)', () => {
   const SCHEMA = (
     parse(lf(readFileSync('ble-scale-sync-addon/config.yaml', 'utf8'))) as {

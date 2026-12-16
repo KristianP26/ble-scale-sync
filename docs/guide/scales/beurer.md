@@ -69,6 +69,25 @@ Before you turn it on:
 
 On a native or Docker host, `Privacy = device` under `[General]` in `/etc/bluetooth/main.conf` and `sudo systemctl restart bluetooth` do the same without the option. Home Assistant OS does not let you edit that file.
 
+### Keep a pairing made with the debug key
+
+Some scales, the BF500 among them, pair with a key pair that is public, Bluetooth's debug key. Linux throws such a pairing away as soon as it ends, so the scale shows a code on every connection although the debug log says `Device already bonded`.
+
+1. Set `ble.adapter_debug_keys: true` (in the add-on: **Keep pairings made with the public debug key**) and restart.
+2. Press **SET** when the scale shows the code. The next connections reuse the pairing.
+
+The log confirms it with `Debug keys are on for hci0`.
+
+Before you turn it on:
+
+- It affects every device on the adapter, not only the scale. Pairings made with the public debug key are kept for all of them. Normal pairings are not affected. A second adapter set in `ble.adapter` (`ble_adapter` in the add-on) keeps it away from the rest.
+- It weakens the pairings it keeps. The debug key is public, so anyone who records such a pairing over the air can work out its key. Turn it on only if you accept that.
+- Linux forgets such a pairing when the host reboots, the Bluetooth service restarts or a USB adapter is reset. Press **SET** once after each.
+- It needs `btmgmt` with root or `CAP_NET_ADMIN`, which the add-on and the Docker image have.
+- Turning the option off does not turn debug keys off on the adapter. Run `sudo btmgmt --index 0 debug-keys off` with your adapter's index, or reboot.
+
+On a native host, `DebugKeys = true` under `[General]` in `/etc/bluetooth/main.conf` and `sudo systemctl restart bluetooth` set the same flag without the option. It applies to every adapter on the host, and only to adapters whose `btmgmt info` lists `br/edr`; for an LE-only adapter use the option. Home Assistant OS does not let you edit that file.
+
 ## Consent code
 
 ```yaml
@@ -118,11 +137,12 @@ Both use the **UNIT** button on the underside:
 
 ## Configuration options
 
-Defaults are in the [BLE reference](/guide/configuration#ble). Each applies on the next scan without a restart, except `adapter_privacy`.
+Defaults are in the [BLE reference](/guide/configuration#ble). Each applies on the next scan without a restart, except `adapter_privacy` and `adapter_debug_keys`.
 
 - **`auto_clear_stale_bond: true`**: when the scale works once and then every connect fails, deletes the pairing the scale forgot and pairs again. It acts only when the scale refused the key, so a weak radio link does not clear a working pairing.
 - **`pairing_retry_max_min`**: the longest wait before asking again after nobody confirmed a pairing. The waits are 2 minutes three times, then double up to this value. `0` asks on every scan. Continuous mode only; a single run asks once.
 - **`adapter_privacy: true`**: for a scale that asks for a new pairing before every weigh-in, see [Pair with a host identity key](#pair-with-a-host-identity-key).
+- **`adapter_debug_keys: true`**: for a scale that pairs with the public debug key and asks for a code on every connection, see [Keep a pairing made with the debug key](#keep-a-pairing-made-with-the-debug-key).
 - **`preemptive_adapter_reset: false`**: skips the adapter power-cycle after each session. It does not cause lost pairings. Turn it back on if the adapter starts missing the scale.
 - **`session_timeout_sec`**: shorter sessions free a scale that does not weigh while connected, such as the BF500.
 - **`runtime.no_reading_rescan_delay`**: a pause after a session without a reading, for a scale that accepts a connection all the time, such as the BF915.
@@ -149,7 +169,7 @@ If the next connect always rejects the new pairing, see [Pair with a host identi
 
 ### The scale shows a pairing code again and again
 
-Nobody confirmed the pairing. The app then stops connecting for a while and logs `asked for the pairing to be confirmed on the scale and it was not`. It asks again at once when the scale wakes up after sleeping, advertises a new weigh-in or ble-scale-sync restarts. To pair now, restart ble-scale-sync and press **SET** when the code shows, about a minute later.
+Nobody confirmed the pairing. The app then stops connecting for a while and logs `asked for the pairing to be confirmed on the scale and it was not`. It asks again at once when the scale wakes up after sleeping, advertises a new weigh-in or ble-scale-sync restarts. To pair now, restart ble-scale-sync and press **SET** when the code shows, about a minute later. If a code comes on every connection right after you confirmed one, see [Keep a pairing made with the debug key](#keep-a-pairing-made-with-the-debug-key).
 
 ### BF915 shows PAIR on the display all day
 

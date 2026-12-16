@@ -111,6 +111,13 @@ configuration:
       pairing before every weigh-in. It changes the address of the whole
       adapter, so other paired devices may need pairing again; remove the
       scale's pairing once after turning it on.
+  adapter_debug_keys:
+    name: Keep pairings made with the public debug key
+    description: >-
+      Local transport only, for scales such as the Beurer BF500 that ask for
+      a new pairing on every connection. It keeps debug-key pairings of every
+      device on the adapter, not only the scale, and anyone who records one
+      can work out its key; normal pairings are not affected.
   pairing_retry_max_min:
     name: Longest wait before asking to pair again (minutes)
     description: >-
