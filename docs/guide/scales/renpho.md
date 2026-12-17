@@ -27,7 +27,7 @@ A weigh-in that worked logs `Measurement:` with the weight.
 
 ## Guest profile
 
-Right after connecting, ble-scale-sync sets the scale's clock to the host's time and time zone and writes a guest profile, as the Renpho app does. The profile holds the first user's height (the ES-CS20M also gets sex and birth date) and a weight. The weight is `last_known_weight`, otherwise the middle of `weight_range` when that range lies between 20 and 250 kg and spans no more than 100 kg, otherwise 70 kg.
+ble-scale-sync sets the scale's clock to the host's time and time zone and writes a guest profile, as the Renpho app does. The R-MSC04 gets them right after connecting, the ES-CS20M when it switches on during a connection. The profile holds the first user's height (the ES-CS20M also gets sex and birth date) and a weight. The weight is `last_known_weight`, otherwise the middle of `weight_range` when that range lies between 20 and 250 kg and spans no more than 100 kg, otherwise 70 kg.
 
 The guest profile goes to the scale on every weigh-in, whoever steps on, also in a household with several users. It uses the guest slot, so profiles the Renpho app saved on the scale stay as they are. ble-scale-sync never logs the profile.
 
@@ -85,7 +85,7 @@ Report results on [#434](https://github.com/KristianP26/ble-scale-sync/issues/43
 
 ## ES-CS20M on service 0x1A10
 
-Units that also have the characteristics AE01 and AE02 get the clock, the guest profile and a command to keep their display unit every time the scale switches on during a connection. Units without them get the command to show kg.
+Units that have the characteristics AE01 and AE02, or that advertise model 0x0030 or 0x0031, get the clock, the guest profile and a command to keep their display unit every time the scale switches on during a connection. If a 0x0030 or 0x0031 unit without AE01 and AE02 sends a weight and does not report within 1.5 seconds that it switched on, it gets them then, with kg as the display unit. Other units get the command to show kg.
 
 After a weigh-in the scale sends the weight, the resistance it measured (0 in socks) and a BMI and body fat it computed for the guest profile. ble-scale-sync uses the weight and the resistance and computes body composition for the matched user. The scale's own BMI and body fat are not used. The connection stays up until the scale switches off, 30 seconds after the result at most.
 

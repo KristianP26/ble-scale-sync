@@ -220,6 +220,33 @@ const QINGNIU_COMPANY_ID = 0x1a10;
 
 /** `00 04 00 31 | <6-byte MAC> | 01 09` on the unit captured for #376. */
 const ANON_PAYLOAD_LEN = 12;
+
+/**
+ * Model ids at [2..3] behind the `00 04` prefix that renpho-escs20m
+ * (x55aa/protocol.py, KNOWN_EXTENDED_MODEL_IDS) lists as the extended flavor:
+ * the scale computes body composition itself and sends its result (0x18) only
+ * for a profile it was given. 0x0031 is the #376 unit, 0x0030 the #574 units.
+ * Its basic flavor, 0x0003, sends the resistance in its weight frames instead.
+ */
+const EXTENDED_ADV_PREFIX = 0x0004;
+const EXTENDED_MODEL_IDS: ReadonlySet<number> = new Set([0x0030, 0x0031]);
+
+/**
+ * When a weight frame comes before any power-on frame, how long to wait for
+ * one before sending the profile anyway. In the #574 log the first weight
+ * frame came 2 ms before the power-on frame, whose unit byte the sequence
+ * echoes; a power-on frame that went out before notifications were on never
+ * comes.
+ */
+const MISSED_POWER_ON_MS = 1500;
+
+/** The extended-flavor model id the advertisement names, if it names one. */
+export function extendedModelOf(md: ConnectionContext['manufacturerData']): number | undefined {
+  if (!md || md.id !== QINGNIU_COMPANY_ID || md.data.length < 4) return undefined;
+  if (md.data.readUInt16BE(0) !== EXTENDED_ADV_PREFIX) return undefined;
+  const model = md.data.readUInt16BE(2);
+  return EXTENDED_MODEL_IDS.has(model) ? model : undefined;
+}
 const ANON_MAC_OFFSET = 4;
 
 /**
@@ -267,13 +294,29 @@ class EsCs20mSession {
   lastWeight = 0;
   /** The accepted 0x18 of this weigh-in, held until the power-off frame. */
   result: ScaleReading | null = null;
-  /** AE00 present on this session's device: send the app's sequence. */
-  handshake = false;
+  /**
+   * How this session's device is written to: `ae00` (#436) and `extended`
+   * (#376, #574) get the guest profile after each power-on, `legacy` the kg
+   * command only.
+   */
+  mode: 'legacy' | 'ae00' | 'extended' = 'legacy';
   /** Re-armed by each power-off frame, so a scale woken again gets the sequence again. */
   handshakeArmed = true;
   legacyRepeated = false;
+  /** Extended mode: a weight frame came before any power-on frame (MISSED_POWER_ON_MS). */
+  missedPowerOn: ReturnType<typeof setTimeout> | null = null;
   /** Keeps the writes of one power-on in order and two power-ons from interleaving. */
   writes: Promise<void> = Promise.resolve();
+
+  /** A guest profile is sent on this device, so its 0x18 can be ours. */
+  get handshake(): boolean {
+    return this.mode !== 'legacy';
+  }
+
+  cancelMissedPowerOn(): void {
+    if (this.missedPowerOn) clearTimeout(this.missedPowerOn);
+    this.missedPowerOn = null;
+  }
 }
 
 /**
@@ -293,7 +336,7 @@ class EsCs20mSession {
  *     resistance at [10-11]
  *   - Message ID 0x15 (STORED offline record, not a live "extended frame"):
  *     an earlier weigh-in, logged and not used
- *   - Message ID 0x18 (result, AE00 units only): weight and resistance of the
+ *   - Message ID 0x18 (result, units sent a guest profile): weight and resistance of the
  *     weigh-in that just ended, plus a BMI and body fat the scale computed
  *     from our guest profile, which are not used (ADR D046)
  *   - Weight at [8-9] big-endian uint16 / 100 (kg)
@@ -305,10 +348,18 @@ class EsCs20mSession {
  * frame; the reading then completes on the 0x11 power-off frame. This adapter
  * supports both paths.
  *
- * Two revisions are written to differently, told apart by the JieLi AE00 pair:
- *   - Without AE00 (#376): the kg command 0x90 [01 00 00 00] without response,
- *     once at connect and once more on the first power-on frame, which is when
- *     notifications are known to be on.
+ * Three kinds of unit are written to differently, told apart by the JieLi
+ * AE00 pair and the model id in the advertisement:
+ *   - Neither (basic flavor, or no advertisement to read the model from): the
+ *     kg command 0x90 [01 00 00 00] without response, once at connect and once
+ *     more on the first power-on frame, which is when notifications are known
+ *     to be on.
+ *   - Without AE00 but advertising model 0x0030 or 0x0031 (#376, #574), the
+ *     extended flavor of renpho-escs20m: nothing at connect. After every
+ *     power-on frame 0x97, 0x96 and 0x90 as below, without the 0x91, which
+ *     renpho-escs20m never sends to these models. If a weight frame comes and
+ *     no power-on frame follows within MISSED_POWER_ON_MS, the same writes
+ *     with the kg unit. Without a profile these units never send their result.
  *   - With AE00 (#436): nothing at connect. After every power-on frame the
  *     Renpho app's sequence from an iPhone capture, each write with response:
  *     0x91, 0x97 (clock), 0x96 (the first user as a guest profile) and 0x90 in
@@ -384,7 +435,7 @@ export class EsCs20mAdapter implements ScaleAdapterCore, GattWiring, HoldForComp
    * records, payload [6:10] is the seconds since that weigh-in). Not used:
    * its resistance at [9-10] belongs to that earlier weigh-in.
    *
-   * ID 0x18 - result (only seen with the 55 AA header, on AE00 units):
+   * ID 0x18 - result (only seen with the 55 AA header, after our guest profile):
    *   [5]      status, low nibble 1 = final (0x11 in zero-current mode)
    *   [7]      slot the result was computed for, 9 = our guest profile
    *   [8-11]   weight, big-endian uint32 / 100 (kg)
@@ -424,6 +475,7 @@ export class EsCs20mAdapter implements ScaleAdapterCore, GattWiring, HoldForComp
         if (data[0] === 0x55 && data[1] === 0xaa) this.onPowerOn(data);
       } else if (data[5] === 0x00) {
         this.s.handshakeArmed = true;
+        this.s.cancelMissedPowerOn();
         // Power off: measurement complete. The 0x18 result if one was taken
         // (the same object, now final), else the last accumulated reading.
         this.s.stopped = true;
@@ -471,6 +523,7 @@ export class EsCs20mAdapter implements ScaleAdapterCore, GattWiring, HoldForComp
     }
 
     this.s.lastWeight = weight;
+    this.armMissedPowerOn();
     return { weight, impedance: this.s.resistance };
   }
 
@@ -527,33 +580,72 @@ export class EsCs20mAdapter implements ScaleAdapterCore, GattWiring, HoldForComp
   }
 
   onSessionStart(): void {
+    this.s.cancelMissedPowerOn();
     this.s = new EsCs20mSession();
   }
 
   /**
-   * Pick the revision from the discovered characteristics and, without AE00,
-   * send the kg command.
+   * Pick the kind of unit from the discovered characteristics and the
+   * advertisement and, for neither profile kind, send the kg command.
    *
-   * With AE00 nothing is written here: the app writes nothing before the first
-   * power-on frame, and the sequence needs that frame's unit byte anyway.
+   * With a profile nothing is written here: the app writes nothing before the
+   * first power-on frame, and the sequence needs that frame's unit byte anyway.
    */
   async onConnected(ctx: ConnectionContext): Promise<void> {
     this.ctx = ctx;
-    this.s.handshake = ctx.availableChars.has(CHR_AE01) && ctx.availableChars.has(CHR_AE02);
-    if (this.s.handshake) {
+    if (ctx.availableChars.has(CHR_AE01) && ctx.availableChars.has(CHR_AE02)) {
+      this.s.mode = 'ae00';
       bleLog.debug('ES-CS20M: AE00 present, sending the Renpho app sequence after power-on');
       return;
+    }
+    const model = extendedModelOf(ctx.manufacturerData);
+    if (model !== undefined) {
+      this.s.mode = 'extended';
+      bleLog.debug(
+        `ES-CS20M: advertised model 0x${model.toString(16).padStart(4, '0')} (extended flavor), ` +
+          'sending the clock, a guest profile and the display unit after power-on',
+      );
+      return;
+    }
+    if (!ctx.manufacturerData) {
+      bleLog.debug(
+        'ES-CS20M: no advertisement data to read the model from, sending the kg command',
+      );
     }
     await this.send(ctx, LEGACY_DISPLAY_KG, false, 'display unit kg');
   }
 
   onSessionEnd(): void {
+    this.s.cancelMissedPowerOn();
     this.ctx = null;
+  }
+
+  /**
+   * Extended mode, a weight frame and no power-on frame yet in this power
+   * cycle: if none comes within MISSED_POWER_ON_MS, send the profile anyway,
+   * with kg as the unit, which is what these units were set to before.
+   */
+  private armMissedPowerOn(): void {
+    const owner = this.ctx;
+    if (!owner || this.s.mode !== 'extended' || !this.s.handshakeArmed) return;
+    if (this.s.missedPowerOn) return;
+    const session = this.s;
+    session.missedPowerOn = setTimeout(() => {
+      session.missedPowerOn = null;
+      if (this.s !== session || this.ctx !== owner || !session.handshakeArmed) return;
+      session.handshakeArmed = false;
+      bleLog.debug(
+        `ES-CS20M: no power-on frame ${MISSED_POWER_ON_MS} ms after a weight frame, ` +
+          'sending the sequence with kg',
+      );
+      this.enqueue(() => this.sendAppSequence(owner, 1, false));
+    }, MISSED_POWER_ON_MS);
   }
 
   private onPowerOn(data: Buffer): void {
     const owner = this.ctx;
     if (!owner) return;
+    this.s.cancelMissedPowerOn();
     if (!this.s.handshake) {
       // The connect-time write went out before notifications were on (shared.ts
       // subscribes and inits in parallel); this one is known to arrive after.
@@ -567,7 +659,8 @@ export class EsCs20mAdapter implements ScaleAdapterCore, GattWiring, HoldForComp
     // Echo the unit the scale already shows (0x11 [6]: 1 kg, 2 lb, 3 st:lb,
     // 4 st), so reading it does not flip the display.
     const unit = data.length > 6 && data[6] >= 1 && data[6] <= 4 ? data[6] : 1;
-    this.enqueue(() => this.sendAppSequence(owner, unit));
+    const ack = this.s.mode === 'ae00';
+    this.enqueue(() => this.sendAppSequence(owner, unit, ack));
   }
 
   private enqueue(step: () => Promise<void>): void {
@@ -580,11 +673,17 @@ export class EsCs20mAdapter implements ScaleAdapterCore, GattWiring, HoldForComp
    * for the previous write's response. The scale's 0x17 and 0x16 replies are
    * logged when they arrive rather than awaited: the app does not wait for them
    * either, and a missing one should show in the log, not stall the rest.
+   * `ack` adds the app's 0x91, which only the AE00 units get: renpho-escs20m
+   * never sends it to the extended models.
    */
-  private async sendAppSequence(owner: ConnectionContext, unit: number): Promise<void> {
-    bleLog.debug(`ES-CS20M: power-on, sending 0x91, 0x97, 0x96 and 0x90 (unit ${unit})`);
+  private async sendAppSequence(
+    owner: ConnectionContext,
+    unit: number,
+    ack: boolean,
+  ): Promise<void> {
+    bleLog.debug(`ES-CS20M: sending ${ack ? '0x91, ' : ''}0x97, 0x96 and 0x90 (unit ${unit})`);
     const now = this.now();
-    await this.send(owner, buildPowerOnAckFrame(), true, '0x91');
+    if (ack) await this.send(owner, buildPowerOnAckFrame(), true, '0x91');
     await this.send(owner, () => buildSetTimeFrame(now), true, 'clock (0x97)');
     // The profile holds the user's birth date, height and weight, so its bytes
     // stay out of this log line. The scale's 0x16 reply still reaches the raw

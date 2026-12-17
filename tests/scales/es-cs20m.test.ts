@@ -624,12 +624,14 @@ function mockCtx(
   chars: number[],
   profile: UserProfile = MADE_UP_PROFILE,
   write?: (data: Buffer) => Promise<void>,
+  manufacturerData?: ConnectionContext['manufacturerData'],
 ): { ctx: ConnectionContext; written: Written[] } {
   const written: Written[] = [];
   const ctx: ConnectionContext = {
     profile,
     deviceAddress: '',
     availableChars: new Set(chars.map(uuid16)),
+    manufacturerData,
     write: async (char, data, withResponse) => {
       const buf = Buffer.from(data);
       written.push({ char, hex: buf.toString('hex'), withResponse });
@@ -1184,5 +1186,176 @@ describe('EsCs20mAdapter write allow-list', () => {
       /length/,
     );
     expect(() => assertAllowedWrite(hex(frameHex(0x99, [0x01])))).toThrow(/0x99/);
+  });
+});
+
+// ─── Extended flavor without AE00 (#574) ────────────────────────────────────
+
+// The #574 reporter's public log (v1.46.0, ESPHome, comment of 2026-12-16):
+// the advertisement `00 04 00 30 <MAC> 01 09` with the MAC replaced here, and
+// the frames byte for byte. The unit has no AE01/AE02 and never sent a 0x18
+// while it only got the kg command.
+const ADV_574 = Buffer.from('00040030a1b2c3d4e5f60109', 'hex');
+const POWER_ON_574 = '55aa11000a0101010000640000000081';
+const WEIGHT_574 = '55aa14000700000024ea000028'; // 94.50 kg, settling, 0 ohm
+const POWER_OFF_574 = '55aa11000a0001010000640000000080';
+// The #574 unit's characteristics, AE00 absent.
+const UNIT_574 = [0x2a05, 0x2a29, 0x2a19, 0xfff1, 0xfff2, 0xfff3, 0x2a11, 0x2a10];
+const KG_574 = '55aa9000040100000094';
+
+const advert = (model: number, prefix = 0x0004, id = 0x1a10) => {
+  const data = Buffer.from(ADV_574);
+  data.writeUInt16BE(prefix, 0);
+  data.writeUInt16BE(model, 2);
+  return { id, data };
+};
+
+describe('EsCs20mAdapter on an extended-flavor unit without AE00 (#574)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  async function connected(
+    md: ConnectionContext['manufacturerData'] | null = { id: 0x1a10, data: ADV_574 },
+    chars = UNIT_574,
+  ): Promise<{ adapter: EsCs20mAdapter; written: Written[]; ctx: ConnectionContext }> {
+    const adapter = new EsCs20mAdapter(captureClock);
+    const { ctx, written } = mockCtx(chars, MADE_UP_PROFILE, undefined, md ?? undefined);
+    adapter.onSessionStart();
+    await adapter.onConnected!(ctx);
+    return { adapter, written, ctx };
+  }
+
+  it('#574 session: answers the power-on with 0x97, 0x96 and 0x90, without the 0x91 and the kg command', async () => {
+    const { adapter, written } = await connected();
+    expect(written).toEqual([]);
+    // As logged: the first weight frame 2 ms before the power-on frame.
+    adapter.parseNotification(hex(WEIGHT_574));
+    adapter.parseNotification(hex(POWER_ON_574));
+    await flush();
+    expect(written.map((w) => w.hex)).toEqual([APP_SET_TIME_436, MADE_UP_GUEST_PROFILE, KG_574]);
+    expect(written.every((w) => w.withResponse === true)).toBe(true);
+    expect(written.every((w) => w.char === uuid16(0x2a11))).toBe(true);
+  });
+
+  it('sends the same to model 0x0031, the #376 unit', async () => {
+    const { adapter, written } = await connected(advert(0x0031));
+    adapter.parseNotification(hex(POWER_ON_376));
+    await flush();
+    expect(written.map((w) => w.hex.slice(4, 6))).toEqual(['97', '96', '90']);
+  });
+
+  it('a session without a 0x18 still completes on the power-off with the last weight', async () => {
+    const { adapter } = await connected();
+    adapter.parseNotification(hex(POWER_ON_574));
+    adapter.parseNotification(hex(WEIGHT_574));
+    const off = adapter.parseNotification(hex(POWER_OFF_574));
+    expect(off).toEqual({ weight: 94.5, impedance: 0 });
+    expect(adapter.isComplete(off!)).toBe(true);
+  });
+
+  it.each([
+    ['the basic flavor, model 0x0003', advert(0x0003)],
+    ['an unknown model', advert(0x0032)],
+    ['the #436 prefix 00 08', advert(0x0030, 0x0008)],
+    ['another company id', advert(0x0030, 0x0004, 0x1a11)],
+    ['a payload too short for a model', { id: 0x1a10, data: Buffer.from('000400', 'hex') }],
+    ['no manufacturer data', null],
+  ])('keeps the kg command for %s', async (_what, md) => {
+    const { adapter, written } = await connected(md);
+    expect(written.map((w) => w.hex)).toEqual([KG_574]);
+    adapter.parseNotification(hex(POWER_ON_574));
+    await flush();
+    expect(written.map((w) => w.hex)).toEqual([KG_574, KG_574]);
+  });
+
+  it('an AE00 unit keeps the 0x91 whatever model it advertises', async () => {
+    const { adapter, written } = await connected(advert(0x0030), AE00_UNIT);
+    adapter.parseNotification(hex(POWER_ON_574));
+    await flush();
+    expect(written.map((w) => w.hex.slice(4, 6))).toEqual(['91', '97', '96', '90']);
+  });
+
+  describe('a power-on frame that never comes', () => {
+    it('sends the sequence with kg 1500 ms after a weight frame', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const { adapter, written } = await connected();
+      adapter.parseNotification(hex(WEIGHT_574));
+      adapter.parseNotification(hex(WEIGHT_574));
+      await vi.advanceTimersByTimeAsync(1499);
+      expect(written).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(written.map((w) => w.hex)).toEqual([APP_SET_TIME_436, MADE_UP_GUEST_PROFILE, KG_574]);
+      // A late power-on frame does not send it twice.
+      adapter.parseNotification(hex(POWER_ON_574));
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(written).toHaveLength(3);
+    });
+
+    it('does not fire when the power-on frame follows the weight frame', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const { adapter, written } = await connected();
+      adapter.parseNotification(hex(WEIGHT_574));
+      adapter.parseNotification(hex(POWER_ON_574));
+      adapter.parseNotification(hex(WEIGHT_574));
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(written).toHaveLength(3);
+    });
+
+    it('does not fire after the session ended', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const { adapter, written } = await connected();
+      adapter.parseNotification(hex(WEIGHT_574));
+      adapter.onSessionEnd!();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(written).toEqual([]);
+    });
+
+    it('does not fire after the power-off', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const { adapter, written } = await connected();
+      adapter.parseNotification(hex(WEIGHT_574));
+      adapter.parseNotification(hex(POWER_OFF_574));
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(written).toEqual([]);
+    });
+
+    it('is not armed on a unit that gets the kg command', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const { adapter, written } = await connected(advert(0x0003));
+      adapter.parseNotification(hex(WEIGHT_574));
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(written.map((w) => w.hex)).toEqual([KG_574]);
+    });
+  });
+
+  // No 0x18 of an extended unit without AE00 has been logged yet: these reuse
+  // the #436 result frames and the renpho-escs20m test frames (derived).
+  describe('the 0x18 result', () => {
+    it('takes a slot-9 result after our profile, as on the AE00 units', async () => {
+      const { adapter } = await connected();
+      adapter.parseNotification(hex(POWER_ON_574));
+      adapter.parseNotification(hex(W_139_10));
+      const result = adapter.parseNotification(hex(RESULT_404))!;
+      expect(result).toEqual({ weight: 139.1, impedance: 404, scaleComposition: 'bia' });
+      expect(adapter.completionHoldMs).toBe(30_000);
+      expect(adapter.parseNotification(hex(POWER_OFF_574))).toBe(result);
+    });
+
+    it('takes a zero-current result with 0 ohm (renpho-escs20m FINAL_ZERO_CURRENT)', async () => {
+      const { adapter } = await connected(advert(0x0031));
+      adapter.parseNotification(hex(POWER_ON_376));
+      adapter.parseNotification(hex('55aa14000710000027a60000f7')); // 101.50 kg
+      const result = adapter.parseNotification(hex('55aa18000d110109000027a60000000000000c'));
+      expect(result).toEqual({ weight: 101.5, impedance: 0, scaleComposition: 'bia' });
+    });
+
+    it('ignores a result for another slot (renpho-escs20m FINAL, slot 1)', async () => {
+      const { adapter } = await connected();
+      adapter.parseNotification(hex(POWER_ON_574));
+      adapter.parseNotification(hex('55aa1400070000001ec30000fb')); // 78.75 kg, the result's weight
+      expect(adapter.parseNotification(hex('55aa18000d01010100001ec301df00ef00ecc3'))).toBeNull();
+    });
   });
 });
