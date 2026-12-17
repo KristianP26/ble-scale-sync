@@ -137,6 +137,7 @@ class AuraSession {
   rx: { seq: number; len: number; parts: Buffer[] } | null = null;
   /** The multi-part frame buildAck acknowledges once its last part arrives. */
   ackFor: { seq: number; type: number } | null = null;
+  liveSeen = false;
   settled = false;
   resultSeen = false;
 }
@@ -334,6 +335,7 @@ export class AuraCurveAdapter
   private onLive(p: Buffer): ScaleReading | null {
     const grams = p.readUIntBE(3, 3);
     if (grams <= 0) return null;
+    this.s.liveSeen = true;
     const reading: ScaleReading = { weight: grams / 1000, impedance: 0 };
     if (p[1] === LIVE_SETTLED) {
       this.s.settled = true;
@@ -347,6 +349,11 @@ export class AuraCurveAdapter
   private onResult(p: Buffer): ScaleReading | null {
     const grams = p.readUIntBE(2, 3);
     if (grams <= 0) return null;
+    // Before any A2 it is the last result, resent because its ack was lost: acked, not exported.
+    if (!this.s.liveSeen) {
+      bleLog.debug(`Aura Curve A3 before any live weight (${grams / 1000} kg), a resend; skipped`);
+      return null;
+    }
     this.s.resultSeen = true;
     return { weight: grams / 1000, impedance: 0, scaleComposition: auraSegments(p, 6) };
   }

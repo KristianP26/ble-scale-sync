@@ -11,6 +11,8 @@ import type { ScaleReading } from '../../src/interfaces/scale-adapter.js';
 import { FAKE_ADDRESS } from '../helpers/replay/session.js';
 import {
   AURA_CURVE_MSD,
+  BSS_AURA_RESENT_A3,
+  BSS_AURA_UNACKED_A3,
   BSS_ROBI_BAREFOOT,
   FITDAYS_HISTORY_SYNC,
   FITDAYS_LIVE_WEIGH_IN,
@@ -165,7 +167,7 @@ describe('AuraCurveAdapter', () => {
     it('decodes the two-part A3 with Fitdays order and frequencies', () => {
       const adapter = new AuraCurveAdapter();
       adapter.onSessionStart();
-      const [first, result] = feed(adapter, A3_PART0, A3_PART1);
+      const [first, result] = feed(adapter, A2_SETTLED, A3_PART0, A3_PART1).slice(1);
       expect(first).toBeNull();
       expect(result).toMatchObject({
         weight: 113.52,
@@ -186,8 +188,25 @@ describe('AuraCurveAdapter', () => {
       // Derived: captured frames, A0 placed between the two A3 parts.
       const adapter = new AuraCurveAdapter();
       adapter.onSessionStart();
-      const [, , result] = feed(adapter, A3_PART0, A0, A3_PART1);
+      const [, , result] = feed(adapter, A2_SETTLED, A3_PART0, A0, A3_PART1).slice(1);
       expect(result?.weight).toBe(113.52);
+    });
+
+    it('acks but skips an A3 resent before any live weight', () => {
+      const lines = (l: readonly (readonly string[])[]): string[] => l.map((x) => x[3]);
+      const first = new AuraCurveAdapter();
+      first.onSessionStart();
+      const exported = feed(first, ...lines(BSS_AURA_UNACKED_A3)).at(-1);
+      expect(exported?.weight).toBe(113.2);
+
+      const next = new AuraCurveAdapter();
+      next.onSessionStart();
+      const [part0, part1] = lines(BSS_AURA_RESENT_A3);
+      expect(part1).toBe(lines(BSS_AURA_UNACKED_A3).at(-1));
+      expect(feed(next, part0, part1)).toEqual([null, null]);
+      next.buildAck(hex(part0));
+      expect(next.buildAck(hex(part1))?.subarray(3, 5).toString('hex')).toBe('b0eb');
+      expect(next.isCompositionPending()).toBe(false);
     });
 
     it('matches Fitdays on a stored A4 record', () => {
@@ -234,7 +253,7 @@ describe('AuraCurveAdapter', () => {
     it('exports the segment impedances next to the estimate', () => {
       const adapter = new AuraCurveAdapter();
       adapter.onSessionStart();
-      const [, result] = feed(adapter, A3_PART0, A3_PART1);
+      const [, , result] = feed(adapter, A2_SETTLED, A3_PART0, A3_PART1);
       const payload = expectValidMetrics(adapter, result!);
       expect(payload).toMatchObject({
         impedanceTrunk20kHz: 24.5,

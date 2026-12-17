@@ -1,6 +1,6 @@
 /**
  * Aura Curve (iComon FI2001B-E, 8 electrodes, FFB0, company id 0x28AC) frames
- * copied byte for byte from two captures of one unit on 2026-12-16. Nothing
+ * copied byte for byte from captures of one unit on 2026-12-16 and 17. Nothing
  * here is synthetic except where a line says which bytes were replaced.
  *
  * Sources:
@@ -15,6 +15,8 @@
  *    216.5].
  *  - ble-scale-sync 1.46.0 DEBUG log (`Notification <uuid>: [..]` lines) with
  *    `force_scale_adapter: 'Robi S9'`, which replays the Robi handshake.
+ *  - The same log with this adapter, from a local build that skips the A3 ack
+ *    so the next connection shows the resend.
  *
  * Redactions: the B1/B2 writes carried the tester's profile as
  * `[height cm][weight u16 BE /100 kg][sex << 7 | age]`. It is replaced with
@@ -176,6 +178,22 @@ export const BSS_ROBI_BAREFOOT: readonly AuraLine[] = [
 /** ble-scale-sync 1.46.0, next connection: the scale resends the unacked A3 part 00. */
 export const BSS_ROBI_RESENT_A3: readonly AuraLine[] = [
   ['10:57:14.598', 'rx', 'ffb3', 'd11a00a31901bb840001010c8a0be009e2099205'],
+];
+
+/** This adapter, test build that skips the A3 ack: late connect, settled A2, then the A3. */
+export const BSS_AURA_UNACKED_A3: readonly AuraLine[] = [
+  ['09:09:56.323', 'rx', 'ffb3', 'ea0a00a1337116230019010a190000000000003b'],
+  ['09:09:56.774', 'rx', 'ffb2', '000700a2031901ba300000000000000000000029'],
+  ['09:09:56.923', 'rx', 'ffb2', '010700a2031901ba300000000000000000000029'],
+  ['09:09:57.223', 'rx', 'ffb3', '020300a001000000000000000000000000000021'],
+  ['09:09:57.673', 'rx', 'ffb3', 'eb1a00a31901ba300001100be00afa09ab09bf23'],
+  ['09:09:57.973', 'rx', 'ffb3', 'eb1a0100ff0a9b09b5087f087500000000000026'],
+];
+
+/** Next connection: the scale resends the whole unacked A3 first, before A1 and any A2. */
+export const BSS_AURA_RESENT_A3: readonly AuraLine[] = [
+  ['09:10:52.274', 'rx', 'ffb3', 'eb1a00a31901ba300001100be00afa09ab09bf23'],
+  ['09:10:52.723', 'rx', 'ffb3', 'eb1a0100ff0a9b09b5087f087500000000000026'],
 ];
 
 /** The manufacturer data the unit advertises, with its reversed MAC replaced by FAKE_ADDRESS reversed. */
