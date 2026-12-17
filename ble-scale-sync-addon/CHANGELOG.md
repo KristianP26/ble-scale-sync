@@ -7,6 +7,13 @@
 The add-on version always matches the application version, so every entry below
 applies to this add-on.
 
+## [1.46.1](https://github.com/KristianP26/ble-scale-sync/compare/v1.46.0...v1.46.1) (2026-12-17)
+
+
+### Fixed
+
+* **es-cs20m:** send the guest profile to extended-flavor units without AE00 ([bebfc00](https://github.com/KristianP26/ble-scale-sync/commit/bebfc00113f408b4b7efe8a36374fd1e354381eb)), closes [#574](https://github.com/KristianP26/ble-scale-sync/issues/574)
+
 ## [1.46.0](https://github.com/KristianP26/ble-scale-sync/compare/v1.45.0...v1.46.0) (2026-12-16)
 
 
