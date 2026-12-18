@@ -36,6 +36,7 @@ _Weight only_ means the weight is read and body composition is estimated from BM
 | PICOOC Mini Lite (`PICOOC-L`)                                          | Weight only      | Broadcast only; matched by its name |
 | Xiaomi Mijia Body Composition Scale S800 (ms116)                       | Weight only      | Needs a per-device `ble.bind_key` from the Mi cloud |
 | Xiaomi Body Composition Scale S400 (MJTZC01YM)                         | Yes              | Needs `ble.bind_key` and `ble.scale_mac`; weigh barefoot for impedance |
+| Xiaomi Body Composition Scale S400 Pro (MJTZC03YM)                     | Yes              | Experimental. Set up like the S400. If no weigh-in is read, open an issue with a `runtime.debug: true` log of one weigh-in, the scale model and the transport |
 | Renpho ES-CS20M / ES-32MD / Elis 1 / FITINDEX / Sencor (QN-Scale)      | Yes              | The most common protocol; see [QN scales](./scales/qn) |
 | Arboleaf (QN-Scale, 19-byte dialect)                                   | Yes              | Uses the body composition the scale computes; see [QN scales](./scales/qn) |
 | Arboleaf CS10E and CS10G (QN-Scale, 20-byte dialect)                   | Weight only      | Experimental. The scale's own body composition with `ble.qn_algorithm`; see [QN scales](./scales/qn#scale-body-composition-on-the-extended-dialect) |
@@ -146,11 +147,11 @@ The app ignores readings of 10 kg or less, so it cannot record a small child or 
 
 The advertisement carries no impedance, so body composition is estimated from BMI. The app ignores readings of 10 kg or less, so it cannot record a small child or a pet.
 
-### Xiaomi Body Composition Scale S400 (MJTZC01YM)
+### Xiaomi Body Composition Scale S400 and S400 Pro (MJTZC01YM / MJTZC03YM) {#xiaomi-body-composition-scale-s400-mjtzc01ym}
 
 1. Pair the scale in Mi Home and register a user profile there.
 2. Extract `ble.bind_key` with the community Xiaomi-cloud-tokens-extractor.
-3. Stand on the scale while `scan` runs, because it advertises only while someone stands on it, and set `ble.scale_mac` to its address.
+3. Stand on the scale while `scan` runs, because the scale broadcasts the measurement only while someone stands on it, and set `ble.scale_mac` to its address.
 4. Keep Mi Home closed while you weigh in, and weigh barefoot.
 
 ### Silvergear Smart Scale 108

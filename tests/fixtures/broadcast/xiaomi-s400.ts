@@ -15,7 +15,10 @@ import { FAKE_ADDRESS } from '../../helpers/replay/session.js';
  *
  * The S400 Pro pair (product id 0x4B05) is synthetic: a weight frame built as the
  * tests build one, and the second frame re-encrypted from the plaintext of the
- * xiaomi-ble PR #398 vector (mass field 0x7FF, 498 ohm at 250 kHz).
+ * xiaomi-ble PR #398 vector (mass field 0x7FF, 498 ohm at 250 kHz). The idle beacon of
+ * the international S400 Pro (product id 0x78BD) is the one a reporter posted in
+ * xiaomi-ble #424, with its MAC (three bytes masked by the reporter) replaced by the
+ * fake address.
  */
 
 const KEY = '000102030405060708090a0b0c0d0e0f';
@@ -26,6 +29,7 @@ const RESET = '4859d53b7258d227c7a56796ca1b5ecc99000000e7aa5d8e';
 const IDLE_BEACON = '305ad53b0001000000000208';
 const PRO_WEIGHT = '4859054b1199bf563d1e978d21500a6ab2000000802b8c05';
 const PRO_HIGH = '4859054b1234b34c2556b007c73043c10d0000008c2b77e2';
+const PRO_INTL_IDLE = '1059bd7815010000000002';
 
 export const adverts: AdvertFixture = {
   adapter: 'Xiaomi Body Composition Scale S400',
@@ -48,6 +52,14 @@ export const adverts: AdvertFixture = {
         { atMs: 0, svc: { fe95: PRO_WEIGHT }, repeat: { count: 2, everyMs: 300 } },
         { atMs: 1500, svc: { fe95: PRO_HIGH }, repeat: { count: 1, everyMs: 300 } },
       ],
+    },
+    's400-pro-intl-idle': {
+      provenance: 'captured',
+      source:
+        'xiaomi-ble #424 (S400 Pro, firmware 2.1.1_0009): idle beacon of product id 0x78BD, ' +
+        'its MAC (three bytes masked by the reporter) replaced by the fake address; times ' +
+        'assumed',
+      adverts: [{ atMs: 0, svc: { fe95: PRO_INTL_IDLE }, repeat: { count: 2, everyMs: 1000 } }],
     },
     's400-socks-then-step-off': {
       provenance: 'derived',

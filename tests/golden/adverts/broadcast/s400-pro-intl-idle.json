@@ -1,0 +1,12 @@
+{
+  "adverts": [
+    {
+      "atMs": 0,
+      "data": "fe95 1059bd7815010000000002",
+      "decision": "wait",
+      "untilMs": 2000,
+      "count": 3
+    }
+  ],
+  "exports": []
+}

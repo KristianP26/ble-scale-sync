@@ -7,6 +7,9 @@ import {
   S400_PIDS,
 } from '../../src/scales/xiaomi-s400.js';
 import { macFrameOrderFromAddress } from '../../src/scales/mibeacon.js';
+import { adapters } from '../../src/scales/index.js';
+import { resolveAdapter } from '../../src/scales/resolve.js';
+import { S800_PID } from '../../src/scales/xiaomi-s800.js';
 import { computeMiScaleComposition } from '../../src/scales/mi-scale-2.js';
 import { bleLog } from '../../src/ble/types.js';
 import { expectValidMetrics } from '../helpers/scale-test-utils.js';
@@ -174,6 +177,77 @@ describe('XiaomiS400Adapter.matches', () => {
     expect(adapter.matches({ localName: 'MIBFS', serviceUuids: [] })).toBe(false);
     expect(adapter.matches({ localName: 'Mijia Scale S800 A1AB', serviceUuids: [] })).toBe(false);
     expect(adapter.matches({ localName: 'QN-Scale', serviceUuids: ['fff0'] })).toBe(false);
+  });
+});
+
+describe('XiaomiS400Adapter on the international S400 Pro (product id 0x78bd)', () => {
+  beforeEach(() => {
+    vi.spyOn(bleLog, 'info').mockImplementation(() => {});
+    vi.spyOn(bleLog, 'warn').mockImplementation(() => {});
+    vi.spyOn(bleLog, 'debug').mockImplementation(() => {});
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  // Idle beacon of the MJTZC03YM sold outside China: FC 0x5910, MAC included, no
+  // object, no name. The MAC is the fake address, the layout is the unit's.
+  const IDLE_INTL = Buffer.from('1059bd7815010000000002', 'hex');
+  const nameless = (data: Buffer) => ({
+    localName: '',
+    serviceUuids: [],
+    serviceData: [{ uuid: 'fe95', data }],
+  });
+
+  it('claims the nameless idle beacon by its product id', () => {
+    expect(new XiaomiS400Adapter().matches(nameless(IDLE_INTL))).toBe(true);
+    expect(resolveAdapter(nameless(IDLE_INTL), adapters)?.name).toBe(
+      'Xiaomi Body Composition Scale S400',
+    );
+  });
+
+  it('reads a weigh-in sent under that product id', () => {
+    const a = configured('1C:EA:AC:70:08:53');
+    const frame = encryptFrame(
+      measurementObject({ kg: 70.5, hr: 78, ohm: 495.8 }),
+      DUMMY_KEY,
+      MAC_FRAME,
+      { pid: 0x78bd },
+    );
+    expect(a.parseServiceData('fe95', frame)).toEqual({ weight: 70.5, impedance: 495.8 });
+  });
+
+  it('gives a nameless FE95 advert of each S400 product id to the S400 alone', () => {
+    // Listed, not read from S400_PIDS, so a product id dropped from the set fails here.
+    const pids = [0x30d9, 0x3bd5, 0x48cf, 0x4b05, 0x78bd];
+    expect([...S400_PIDS].sort()).toEqual(pids.sort());
+    for (const pid of pids) {
+      const sd = Buffer.from([0x30, 0x5a, pid & 0xff, pid >> 8, 0x00, 0, 0, 0, 0, 0, 0, 0x08]);
+      const claimed = adapters.filter((a) => a.matches(nameless(sd))).map((a) => a.name);
+      expect(claimed, `pid 0x${pid.toString(16)}`).toEqual(['Xiaomi Body Composition Scale S400']);
+    }
+    const s800 = Buffer.from([
+      0x30,
+      0x5a,
+      S800_PID & 0xff,
+      S800_PID >> 8,
+      0x00,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      8,
+    ]);
+    expect(adapters.filter((a) => a.matches(nameless(s800))).map((a) => a.name)).toEqual([
+      'Xiaomi Mijia Scale S800',
+    ]);
+  });
+
+  // Guard, green before the product id was added: the advertised name alone
+  // already claims the scale.
+  it('matches the advertised name', () => {
+    const a = new XiaomiS400Adapter();
+    expect(a.matches({ localName: 'Mijia Scale S400 Pro 1A2B', serviceUuids: [] })).toBe(true);
   });
 });
 
