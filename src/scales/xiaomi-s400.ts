@@ -148,6 +148,8 @@ export class XiaomiS400Adapter implements ScaleAdapterCore, BroadcastSource {
   private warnedBadDecrypt = false;
   /** Frame counter of the last frame logged, so repeats of one advert log once. */
   private lastLoggedCounter: number | null = null;
+  /** Same guard for the raw object log, which runs before the decode. */
+  private lastObjectLoggedCounter: number | null = null;
 
   configure(opts: AdapterRuntimeConfig): void {
     this.bindKey =
@@ -229,7 +231,24 @@ export class XiaomiS400Adapter implements ScaleAdapterCore, BroadcastSource {
       payload = data.subarray(offset);
     }
 
-    for (const obj of iterateMiBeaconObjects(payload)) {
+    // A scale model we have no capture of can send objects or fields we do not
+    // read yet; the decrypted bytes in the log are what a report needs to extend
+    // the decoder. The whole payload is logged first, once per frame counter,
+    // so objects after the measurement show up too and the debug line a reading
+    // adds still comes last.
+    const objects = iterateMiBeaconObjects(payload);
+    if (this.lastObjectLoggedCounter !== data[4]) {
+      this.lastObjectLoggedCounter = data[4];
+      const pid = data.readUInt16LE(2);
+      for (const obj of objects) {
+        bleLog.debug(
+          `Xiaomi S400 object 0x${obj.id.toString(16).padStart(4, '0')} ` +
+            `(${obj.value.length} bytes): ${obj.value.toString('hex')}, ` +
+            `product id 0x${pid.toString(16).padStart(4, '0')}, counter ${data[4]}`,
+        );
+      }
+    }
+    for (const obj of objects) {
       if (obj.id !== OBJ_S400_MEASUREMENT) continue;
       const m = decodeS400Measurement(obj.value);
       if (!m) continue;

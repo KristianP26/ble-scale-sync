@@ -278,6 +278,37 @@ describe('XiaomiS400Adapter.parseServiceData', () => {
     expect(vi.mocked(bleLog.info).mock.calls[0][0]).toMatch(/82\.4 kg.*512\.3 ohm.*71 bpm/);
   });
 
+  it('logs every decrypted object, the unknown ones too, once per frame', () => {
+    const a = configured('1C:EA:AC:70:08:53');
+    const unknown = Buffer.from([0x34, 0x12, 0x02, 0xaa, 0xbb]);
+    const frame = encryptFrame(
+      Buffer.concat([unknown, measurementObject({ kg: 60, ohm: 500 })]),
+      DUMMY_KEY,
+      MAC_FRAME,
+    );
+    expect(a.parseServiceData('fe95', frame)).toEqual({ weight: 60, impedance: 500 });
+    expect(a.parseServiceData('fe95', frame)).toEqual({ weight: 60, impedance: 500 });
+    const lines = vi.mocked(bleLog.debug).mock.calls.map((c) => c[0]);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(/object 0x1234 \(2 bytes\): aabb, product id 0x3bd5, counter 10/);
+    expect(lines[1]).toMatch(/object 0x6e16 \(9 bytes\)/);
+  });
+
+  it('logs an unknown object that follows the measurement, which still decodes', () => {
+    const a = configured('1C:EA:AC:70:08:53');
+    const trailing = Buffer.from([0x78, 0x56, 0x03, 0xcc, 0xdd, 0xee]);
+    const frame = encryptFrame(
+      Buffer.concat([measurementObject({ kg: 60, ohm: 500 }), trailing]),
+      DUMMY_KEY,
+      MAC_FRAME,
+    );
+    expect(a.parseServiceData('fe95', frame)).toEqual({ weight: 60, impedance: 500 });
+    const lines = vi.mocked(bleLog.debug).mock.calls.map((c) => c[0]);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(/object 0x6e16 \(9 bytes\)/);
+    expect(lines[1]).toMatch(/object 0x5678 \(3 bytes\): ccddee, product id 0x3bd5, counter 10/);
+  });
+
   it('rejects an implausible weight', () => {
     const a = configured('1C:EA:AC:70:08:53');
     const frame = encryptFrame(measurementObject({ kg: 3.2 }), DUMMY_KEY, MAC_FRAME);
@@ -334,6 +365,21 @@ describe('XiaomiS400Adapter reference vectors (xiaomi-ble test-suite)', () => {
     const reset = Buffer.from('4859d53b72036c6794355a19dbc864bfb3000000e4151dc8', 'hex');
     expect(a.parseServiceData('fe95', reset)).toBeNull();
     expect(vi.mocked(bleLog.debug).mock.calls.at(-1)?.[0]).toMatch(/stepped off/);
+  });
+
+  it('logs the decrypted measurement object once, ahead of the decoded line', () => {
+    const a = new XiaomiS400Adapter();
+    a.configure({ bindKey: '0728974d657a4b60964c1b1677f35f7c', scaleMac: '8C:D0:B2:F6:BE:EF' });
+    const weight = Buffer.from('4859d53b0abc078ff2348c844138e930220000009e538599', 'hex');
+    a.parseServiceData('fe95', weight);
+    a.parseServiceData('fe95', weight);
+    const high = Buffer.from('4859d53b0bd6ef0b25db72785e7e2f46d6000000d8642df6', 'hex');
+    a.parseServiceData('fe95', high);
+    const lines = vi.mocked(bleLog.debug).mock.calls.map((c) => c[0]);
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toMatch(/0x6e16.*01bb52e154ed26f767.*product id 0x3bd5, counter 10/);
+    expect(lines[1]).toMatch(/0x6e16.*counter 11/);
+    expect(lines[2]).toMatch(/250 kHz impedance 497\.6/);
   });
 
   // Second frame of an S400 Pro weigh-in (xiaomi-ble PR #398, synthetic key and
