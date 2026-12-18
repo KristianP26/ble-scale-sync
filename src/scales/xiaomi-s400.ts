@@ -39,6 +39,13 @@ export const OBJ_S400_MEASUREMENT = 0x6e16;
 const WEIGHT_MIN = 10;
 const WEIGHT_MAX = 250;
 
+/**
+ * The 11-bit mass field with every bit set. The S400 Pro sends it in the
+ * 250 kHz impedance frame instead of 0, and read as a weight it is 204.7 kg,
+ * inside the plausible range. xiaomi-ble treats it as "no mass" the same way.
+ */
+const MASS_NONE = 0x7ff;
+
 /** Heart-rate field is an offset from 50 bpm; 0 and 127 mean "absent". */
 const HEART_RATE_BASE = 50;
 
@@ -67,7 +74,7 @@ export interface S400Measurement {
 
 /**
  * Decode the 9-byte 0x6e16 value: `profile(1) | packed(4 LE) | timestamp(4 LE)`.
- * `packed` holds three bit fields: bits 0-10 weight (0.1 kg), bits 11-17
+ * `packed` holds three bit fields: bits 0-10 weight (0.1 kg, all ones = none), bits 11-17
  * heart rate (bpm - 50), bits 18-31 impedance (0.1 ohm). Layout per the `obj6e16`
  * parser in Home Assistant's xiaomi-ble library (Apache-2.0),
  * https://github.com/Bluetooth-Devices/xiaomi-ble. Returns null when the value is too short.
@@ -77,7 +84,8 @@ export function decodeS400Measurement(value: Buffer): S400Measurement | null {
   const profileId = value[0];
   const packed = value.readUInt32LE(1);
   const timestamp = value.readUInt32LE(5);
-  const massRaw = packed & 0x7ff;
+  const massBits = packed & 0x7ff;
+  const massRaw = massBits === MASS_NONE ? 0 : massBits;
   const hrRaw = (packed >>> 11) & 0x7f;
   const impedanceRaw = packed >>> 18;
 

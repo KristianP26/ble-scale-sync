@@ -12,6 +12,10 @@ import { FAKE_ADDRESS } from '../../helpers/replay/session.js';
  * nonce MAC, so no real key or address is in git. The idle beacon (FC 0x5A30,
  * MAC + capability) is built as the tests build it. Plaintexts: barefoot
  * 69.9 kg 543.2 ohm 92 bpm, then 497.6 ohm at 250 kHz; socks 74.7 kg; step-off.
+ *
+ * The S400 Pro pair (product id 0x4B05) is synthetic: a weight frame built as the
+ * tests build one, and the second frame re-encrypted from the plaintext of the
+ * xiaomi-ble PR #398 vector (mass field 0x7FF, 498 ohm at 250 kHz).
  */
 
 const KEY = '000102030405060708090a0b0c0d0e0f';
@@ -20,6 +24,8 @@ const BARE_HIGH = '4859d53b0b56142e9263fea3e35a9204150000009481fece';
 const SOCKS = '4859d53b713846be401fb7c03245438d8f00000026767076';
 const RESET = '4859d53b7258d227c7a56796ca1b5ecc99000000e7aa5d8e';
 const IDLE_BEACON = '305ad53b0001000000000208';
+const PRO_WEIGHT = '4859054b1199bf563d1e978d21500a6ab2000000802b8c05';
+const PRO_HIGH = '4859054b1234b34c2556b007c73043c10d0000008c2b77e2';
 
 export const adverts: AdvertFixture = {
   adapter: 'Xiaomi Body Composition Scale S400',
@@ -31,6 +37,16 @@ export const adverts: AdvertFixture = {
       adverts: [
         { atMs: 0, svc: { fe95: BARE_WEIGHT }, repeat: { count: 2, everyMs: 300 } },
         { atMs: 1500, svc: { fe95: BARE_HIGH }, repeat: { count: 1, everyMs: 300 } },
+      ],
+    },
+    's400-pro-two-packets': {
+      provenance: 'characterization',
+      source:
+        'S400 Pro (0x4B05) weigh-in: a weight frame, then the 250 kHz frame with mass field 0x7FF; ' +
+        'times assumed',
+      adverts: [
+        { atMs: 0, svc: { fe95: PRO_WEIGHT }, repeat: { count: 2, everyMs: 300 } },
+        { atMs: 1500, svc: { fe95: PRO_HIGH }, repeat: { count: 1, everyMs: 300 } },
       ],
     },
     's400-socks-then-step-off': {

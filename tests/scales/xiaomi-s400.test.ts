@@ -11,11 +11,12 @@ import { computeMiScaleComposition } from '../../src/scales/mi-scale-2.js';
 import { bleLog } from '../../src/ble/types.js';
 import { expectValidMetrics } from '../helpers/scale-test-utils.js';
 
-// Synthetic frames are built below with a dummy key. The four frames in the
+// Synthetic frames are built below with a dummy key. The frames in the
 // "reference vectors" block are the public fixtures from the Apache-2.0
 // xiaomi-ble test-suite (https://github.com/Bluetooth-Devices/xiaomi-ble, tests/test_parser.py,
 // test_Xiaomi_Scale_S400_*), reused here so this decoder is provably
-// byte-compatible with Home Assistant's.
+// byte-compatible with Home Assistant's. They are spec vectors, not captures
+// from our own scale (D074).
 const DUMMY_KEY = Buffer.from('000102030405060708090a0b0c0d0e0f', 'hex');
 const MAC_FRAME = Buffer.from('530870aceA1c'.toLowerCase(), 'hex'); // 1C:EA:AC:70:08:53 reversed
 const PID = 0x3bd5;
@@ -111,6 +112,31 @@ describe('decodeS400Measurement', () => {
 
   it('rejects a short value', () => {
     expect(decodeS400Measurement(Buffer.alloc(8))).toBeNull();
+  });
+
+  // The S400 Pro puts all ones in the mass field of its 250 kHz impedance frame.
+  // Read as a weight that is 204.7 kg, which passes the 10-250 kg gate.
+  it('reads an all-ones mass field as no weight', () => {
+    const value = Buffer.from('01ff07d04d0078e768', 'hex');
+    expect(decodeS400Measurement(value)).toEqual({
+      kind: 'impedance-high',
+      profileId: 1,
+      weight: 0,
+      impedance: 498,
+      heartRate: null,
+      timestamp: 1_760_000_000,
+    });
+  });
+
+  it('classifies an all-ones mass with no heart rate and no impedance as the reset', () => {
+    expect(decodeS400Measurement(measurementValue({ kg: 204.7 }))?.kind).toBe('reset');
+  });
+
+  // Guard, green before the fix: a real weight frame is not an all-ones mass
+  // field, so it must keep decoding as a weight.
+  it('keeps a weight frame that also carries heart rate and impedance', () => {
+    const m = decodeS400Measurement(measurementValue({ kg: 70.5, hr: 78, ohm: 512.3 }));
+    expect(m).toMatchObject({ kind: 'weight', weight: 70.5, heartRate: 78, impedance: 512.3 });
   });
 });
 
@@ -308,6 +334,17 @@ describe('XiaomiS400Adapter reference vectors (xiaomi-ble test-suite)', () => {
     const reset = Buffer.from('4859d53b72036c6794355a19dbc864bfb3000000e4151dc8', 'hex');
     expect(a.parseServiceData('fe95', reset)).toBeNull();
     expect(vi.mocked(bleLog.debug).mock.calls.at(-1)?.[0]).toMatch(/stepped off/);
+  });
+
+  // Second frame of an S400 Pro weigh-in (xiaomi-ble PR #398, synthetic key and
+  // address): the mass field is 0x7ff. It must not come out as a 204.7 kg reading.
+  it('ignores the S400 Pro 250 kHz frame with an all-ones mass field', () => {
+    const a = new XiaomiS400Adapter();
+    a.configure({ bindKey: '5b3c8a1e9d2f47c6b0a4e8d1c7f29a63', scaleMac: 'D0:7B:6F:F6:BE:EF' });
+    const high = Buffer.from('4859054b12a3bc6db82994e10dd162d0340000005e55f7e5', 'hex');
+    expect(a.parseServiceData('fe95', high)).toBeNull();
+    expect(vi.mocked(bleLog.debug).mock.calls.at(-1)?.[0]).toMatch(/250 kHz impedance 498 ohm/);
+    expect(bleLog.info).not.toHaveBeenCalled();
   });
 
   it('agrees with macFrameOrderFromAddress on the nonce MAC', () => {
