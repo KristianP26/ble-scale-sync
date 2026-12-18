@@ -1,0 +1,56 @@
+{
+  "adverts": [
+    {
+      "atMs": 0,
+      "data": "fe95 4859988c0add79e1bae0c8527001a872e6000000cfbd8fc1",
+      "decision": "complete",
+      "reading": {
+        "weight": 70.5,
+        "impedance": 512.3
+      },
+      "sink": "queued"
+    },
+    {
+      "atMs": 300,
+      "data": "fe95 4859988c0add79e1bae0c8527001a872e6000000cfbd8fc1",
+      "decision": "complete",
+      "reading": {
+        "weight": 70.5,
+        "impedance": 512.3
+      },
+      "sink": "dedup",
+      "untilMs": 600,
+      "count": 2
+    },
+    {
+      "atMs": 1500,
+      "data": "fe95 4859988c0b71160daa2bb8e4a1dc1a3451000000af3decdd",
+      "decision": "wait",
+      "untilMs": 1800,
+      "count": 2
+    }
+  ],
+  "exports": [
+    {
+      "atMs": 0,
+      "by": "advert",
+      "reading": {
+        "weight": 70.5,
+        "impedance": 512.3
+      },
+      "payload": {
+        "weight": 70.5,
+        "impedance": 512.3,
+        "bmi": 21.05,
+        "bodyFatPercent": 16.01,
+        "waterPercent": 57.61,
+        "boneMass": 3.02,
+        "muscleMass": 56.2,
+        "visceralFat": 7,
+        "physiqueRating": 9,
+        "bmr": 1703,
+        "metabolicAge": 31
+      }
+    }
+  ]
+}

@@ -28,6 +28,7 @@ The transport only receives advertisements, so it reads only scales that put the
 | Xiaomi Mijia Body Composition Scale S800 (ms116) | Weight only; needs `ble.bind_key`                                                                                                |
 | Xiaomi Body Composition Scale S400               | Weight, impedance and heart rate; needs `ble.bind_key` and `ble.scale_mac`                                                       |
 | Xiaomi Body Composition Scale S400 Pro (MJTZC03YM) | Experimental. Set up like the S400                                                                                             |
+| Xiaomi Mijia Body Composition Scale 4 Pro (MJTZC05YM) | Experimental. Set up like the S400                                                                                      |
 | Silvergear Smart Scale 108                       | Weight and impedance                                                                                                             |
 | Grifema GA2001 / Senssun IF_B7               | Weight only                                                                                                                      |
 | OKOK app scales (Chipsea broadcast)              | Weight only. Units without a name or named `Yoda0` / `Yoda1` need a scanner that forwards raw advertisements, see below          |

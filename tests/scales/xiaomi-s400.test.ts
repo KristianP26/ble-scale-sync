@@ -217,7 +217,7 @@ describe('XiaomiS400Adapter on the international S400 Pro (product id 0x78bd)', 
 
   it('gives a nameless FE95 advert of each S400 product id to the S400 alone', () => {
     // Listed, not read from S400_PIDS, so a product id dropped from the set fails here.
-    const pids = [0x30d9, 0x3bd5, 0x48cf, 0x4b05, 0x78bd];
+    const pids = [0x30d9, 0x3bd5, 0x48cf, 0x4b05, 0x78bd, 0x8c98];
     expect([...S400_PIDS].sort()).toEqual(pids.sort());
     for (const pid of pids) {
       const sd = Buffer.from([0x30, 0x5a, pid & 0xff, pid >> 8, 0x00, 0, 0, 0, 0, 0, 0, 0x08]);
@@ -389,6 +389,17 @@ describe('XiaomiS400Adapter.parseServiceData', () => {
     expect(a.parseServiceData('fe95', frame)).toBeNull();
   });
 
+  it('reads a weigh-in sent under the 4 Pro product id (0x8c98)', () => {
+    const a = configured('1C:EA:AC:70:08:53');
+    const frame = encryptFrame(
+      measurementObject({ kg: 70.5, hr: 78, ohm: 512.3 }),
+      DUMMY_KEY,
+      MAC_FRAME,
+      { pid: 0x8c98 },
+    );
+    expect(a.parseServiceData('fe95', frame)).toEqual({ weight: 70.5, impedance: 512.3 });
+  });
+
   it('ignores other service UUIDs and other product ids', () => {
     const a = configured('1C:EA:AC:70:08:53');
     const frame = encryptFrame(measurementObject({ kg: 82.4 }), DUMMY_KEY, MAC_FRAME);
@@ -465,6 +476,29 @@ describe('XiaomiS400Adapter reference vectors (xiaomi-ble test-suite)', () => {
     expect(a.parseServiceData('fe95', high)).toBeNull();
     expect(vi.mocked(bleLog.debug).mock.calls.at(-1)?.[0]).toMatch(/250 kHz impedance 498 ohm/);
     expect(bleLog.info).not.toHaveBeenCalled();
+  });
+
+  // Mijia Body Composition Scale 4 Pro (product id 0x8c98), vectors of xiaomi-ble
+  // PR #422 with the sanitized key and address used there.
+  it('decodes the 4 Pro barefoot weigh-in and its 250 kHz frame', () => {
+    const a = new XiaomiS400Adapter();
+    a.configure({ bindKey: '00112233445566778899aabbccddeeff', scaleMac: '24:64:77:AA:BB:CC' });
+    const weight = Buffer.from('4859988c0a079d735b08be0c5e9766c18b0000005f225b2d', 'hex');
+    expect(
+      a.matches({ localName: '', serviceUuids: [], serviceData: [{ uuid: 'fe95', data: weight }] }),
+    ).toBe(true);
+    expect(a.parseServiceData('fe95', weight)).toEqual({ weight: 70.5, impedance: 512.3 });
+    expect(vi.mocked(bleLog.info).mock.calls[0][0]).toMatch(/70\.5 kg.*512\.3 ohm.*78 bpm/);
+    const high = Buffer.from('4859988c0b98226f5e11499af5d4dffd0d000000a7d564c2', 'hex');
+    expect(a.parseServiceData('fe95', high)).toBeNull();
+    expect(vi.mocked(bleLog.debug).mock.calls.at(-1)?.[0]).toMatch(/250 kHz impedance 450\.2/);
+  });
+
+  it('claims the nameless 4 Pro idle beacon, MAC included', () => {
+    const idle = Buffer.from('1059988c0accbbaa776424', 'hex');
+    const device = { localName: '', serviceUuids: [], serviceData: [{ uuid: 'fe95', data: idle }] };
+    expect(new XiaomiS400Adapter().matches(device)).toBe(true);
+    expect(resolveAdapter(device, adapters)?.name).toBe('Xiaomi Body Composition Scale S400');
   });
 
   it('agrees with macFrameOrderFromAddress on the nonce MAC', () => {

@@ -111,9 +111,9 @@ export const adapters: ScaleAdapter[] = [
   // Xiaomi Mijia S800 (ms116): broadcast-only, matches FE95 + product id 0x51E2
   // or its own name; no collision with any other adapter (#232).
   new XiaomiS800Adapter(),
-  // Xiaomi S400 and S400 Pro (MJTZC01YM, MJTZC03YM): same encrypted FE95
-  // broadcast as the S800, told apart by product id; also matches the
-  // "Xiaomi Scale S400" name.
+  // Xiaomi S400, S400 Pro and 4 Pro (MJTZC01YM, MJTZC03YM, MJTZC05YM): same
+  // encrypted FE95 broadcast as the S800, told apart by product id; also
+  // matches the "Xiaomi Scale S400" name.
   new XiaomiS400Adapter(),
   new YunmaiScaleAdapter(),
   new BeurerSanitasScaleAdapter(),

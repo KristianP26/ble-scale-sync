@@ -65,7 +65,7 @@ ble:
 | Key                          | Default        | Description |
 | ---------------------------- | -------------- | ----------- |
 | `scale_mac`                  | (none)         | MAC address of your scale, or its CoreBluetooth UUID on macOS. Without it the app connects to the first supported scale it finds, which can be a neighbor's. |
-| `bind_key`                   | (none)         | Xiaomi S800, S400 and S400 Pro only. 32-character hex MiBeacon key from the Mi cloud, needed to decrypt the broadcast. Keep it secret. See [Supported scales](./supported-scales). |
+| `bind_key`                   | (none)         | Xiaomi S800, S400, S400 Pro and 4 Pro only. 32-character hex MiBeacon key from the Mi cloud, needed to decrypt the broadcast. Keep it secret. See [Supported scales](./supported-scales). |
 | `handler`                    | `auto`         | Transport: `auto` (this host's Bluetooth), `mqtt-proxy`, `esphome-proxy` or `ha-bluetooth`. See [Choosing a transport](./transports). |
 | `noble_driver`               | OS default     | `abandonware` or `stoprocent`. Only with `handler: auto`. See [noble drivers](./transports#noble-drivers). |
 | `adapter`                    | System default | Linux only. Bluetooth adapter to use, such as `hci1`. `btmgmt info` lists them. |

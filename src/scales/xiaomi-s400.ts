@@ -28,10 +28,13 @@ import {
  * MiBeacon product ids the S400 family advertises. Three ids are seen on the
  * MJTZC01YM (S400, yunmai.scales.ms103 / ms104, pdid 12505 = 0x30d9) across
  * regions / firmware. The MJTZC03YM (S400 Pro) has two: 0x4b05 (ms110, China)
- * and 0x78bd (400pgj, international). Ids and object layout follow Home
- * Assistant's xiaomi-ble (https://github.com/Bluetooth-Devices/xiaomi-ble).
+ * and 0x78bd (400pgj, international). The MJTZC05YM (Mijia 4 Pro, s401) sends
+ * 0x8c98. Ids and object layout follow Home Assistant's xiaomi-ble
+ * (https://github.com/Bluetooth-Devices/xiaomi-ble).
  */
-export const S400_PIDS: ReadonlySet<number> = new Set([0x30d9, 0x3bd5, 0x48cf, 0x4b05, 0x78bd]);
+export const S400_PIDS: ReadonlySet<number> = new Set([
+  0x30d9, 0x3bd5, 0x48cf, 0x4b05, 0x78bd, 0x8c98,
+]);
 
 /** MiBeacon object id carrying the S400 weigh-in measurement (9-byte value). */
 export const OBJ_S400_MEASUREMENT = 0x6e16;
@@ -104,7 +107,8 @@ export function decodeS400Measurement(value: Buffer): S400Measurement | null {
 
 /**
  * Xiaomi Body Composition Scale S400 (MJTZC01YM, made by Yunmai) and S400 Pro
- * (MJTZC03YM), which send the same frames.
+ * (MJTZC03YM) and Mijia Body Composition Scale 4 Pro (MJTZC05YM), which send the
+ * same frames.
  *
  * Broadcast-only adapter. The S400 is a "sleepy" MiBeacon v5 device: it only
  * broadcasts a measurement while someone stands on it (the 0x78bd model also

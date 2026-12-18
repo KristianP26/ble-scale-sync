@@ -19,6 +19,9 @@ import { FAKE_ADDRESS } from '../../helpers/replay/session.js';
  * the international S400 Pro (product id 0x78BD) is the one a reporter posted in
  * xiaomi-ble #424, with its MAC (three bytes masked by the reporter) replaced by the
  * fake address.
+ * The Mijia 4 Pro pair (product id 0x8C98) is the barefoot pair of xiaomi-ble PR #422,
+ * decrypted with its sanitized key and address and encrypted again under the dummy key
+ * and the fake address, as the S400 frames above.
  */
 
 const KEY = '000102030405060708090a0b0c0d0e0f';
@@ -30,6 +33,8 @@ const IDLE_BEACON = '305ad53b0001000000000208';
 const PRO_WEIGHT = '4859054b1199bf563d1e978d21500a6ab2000000802b8c05';
 const PRO_HIGH = '4859054b1234b34c2556b007c73043c10d0000008c2b77e2';
 const PRO_INTL_IDLE = '1059bd7815010000000002';
+const FOUR_PRO_WEIGHT = '4859988c0add79e1bae0c8527001a872e6000000cfbd8fc1';
+const FOUR_PRO_HIGH = '4859988c0b71160daa2bb8e4a1dc1a3451000000af3decdd';
 
 export const adverts: AdvertFixture = {
   adapter: 'Xiaomi Body Composition Scale S400',
@@ -51,6 +56,15 @@ export const adverts: AdvertFixture = {
       adverts: [
         { atMs: 0, svc: { fe95: PRO_WEIGHT }, repeat: { count: 2, everyMs: 300 } },
         { atMs: 1500, svc: { fe95: PRO_HIGH }, repeat: { count: 1, everyMs: 300 } },
+      ],
+    },
+    's400-4pro-barefoot': {
+      provenance: 'derived',
+      source:
+        'xiaomi-ble PR #422 Mijia 4 Pro (0x8C98) barefoot vectors, re-encrypted; times assumed',
+      adverts: [
+        { atMs: 0, svc: { fe95: FOUR_PRO_WEIGHT }, repeat: { count: 2, everyMs: 300 } },
+        { atMs: 1500, svc: { fe95: FOUR_PRO_HIGH }, repeat: { count: 1, everyMs: 300 } },
       ],
     },
     's400-pro-intl-idle': {
