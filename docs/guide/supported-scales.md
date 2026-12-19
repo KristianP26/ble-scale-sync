@@ -5,7 +5,7 @@ description: Every BLE smart scale brand and model BLE Scale Sync reads, how to 
 
 # Supported scales
 
-BLE Scale Sync has **43 protocol adapters**, plus a catch-all for any scale that follows the Bluetooth weight-scale specification. Most adapters cover several rebrands.
+BLE Scale Sync has **44 protocol adapters**, plus a catch-all for any scale that follows the Bluetooth weight-scale specification. Most adapters cover several rebrands.
 
 Three scale families have their own guide:
 
@@ -62,6 +62,7 @@ _Weight only_ means the weight is read and body composition is estimated from BM
 | Soehnle Shape200 / Shape100 / Shape50 / Style100                       | Yes              | Needs user slot 1 in the vendor app |
 | Medisana BS430 / BS440 / BS444                                         | Yes              | Stored weigh-ins are exported from the second session on; see [Medisana](#medisana-bs430-bs440-bs444) |
 | Active Era BS-06 and other `AC 27` scales                              | Yes              | Detected by manufacturer id `0x27AC`; wake it before stepping on |
+| Aura Curve (iComon FI2001B-E)                                          | Weight only      | Stored weigh-ins imported; see [Aura Curve](#aura-curve) |
 | Senssun Fat                                                            | Yes              | Model A only |
 | Senssun IF_B2                                                          | Yes              | Experimental; see [Known limitations](#senssun-if-b2) |
 | MGB (Swan / Icomon / YG)                                               | Yes              |       |
@@ -210,6 +211,10 @@ Experimental. Once the weight settles, ble-scale-sync sends the scale the profil
 ### Active Era BS-06 and other `AC 27` scales
 
 Sold with the FitDays, Starfit or Femmto apps. Switch the scale on and wait for the Bluetooth icon before you step on. Otherwise the weigh-in stays on the scale and is not imported. A unit that does not advertise `0x27AC` needs `ble.force_scale_adapter: 'Active Era BS-06'` and `ble.scale_mac`; report its `Advert:` line from a debug log.
+
+### Aura Curve {#aura-curve}
+
+Sold with the Fitdays app. Weigh in barefoot and hold the handles: the ten segment impedances are exported, but body fat is estimated from BMI, since the vendor's eight-electrode formula is not known. Weigh-ins the scale stored while it was not connected are imported with their time, and the scale then no longer offers them to Fitdays.
 
 ## Scale not listed {#don-t-see-your-scale}
 

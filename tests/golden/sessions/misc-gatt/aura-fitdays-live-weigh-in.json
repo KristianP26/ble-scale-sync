@@ -1,0 +1,106 @@
+{
+  "settled": {
+    "by": "reading",
+    "atMs": 23399
+  },
+  "reading": {
+    "weight": 113.52,
+    "impedance": 0,
+    "scaleComposition": {
+      "trunk": {
+        "at20kHz": 24.5,
+        "at100kHz": 23
+      },
+      "leftArm": {
+        "at20kHz": 312.5,
+        "at100kHz": 276.5
+      },
+      "rightArm": {
+        "at20kHz": 302.5,
+        "at100kHz": 265.5
+      },
+      "leftLeg": {
+        "at20kHz": 243,
+        "at100kHz": 215
+      },
+      "rightLeg": {
+        "at20kHz": 251,
+        "at100kHz": 220
+      }
+    }
+  },
+  "history": [],
+  "subscribes": [
+    {
+      "seq": 0,
+      "atMs": 0,
+      "uuid": "ffb3"
+    },
+    {
+      "seq": 1,
+      "atMs": 0,
+      "uuid": "ffb2"
+    }
+  ],
+  "writes": [
+    {
+      "seq": 2,
+      "atMs": 0,
+      "uuid": "ffb1",
+      "hex": "001000b16b22e08381e001ac1770983f13880028",
+      "withResponse": true
+    },
+    {
+      "seq": 3,
+      "atMs": 0,
+      "uuid": "ffb1",
+      "hex": "010600b201ac177098000000000000000000003e",
+      "withResponse": true
+    },
+    {
+      "seq": 4,
+      "atMs": 0,
+      "uuid": "ffb1",
+      "hex": "021000b16b22e08381e001ac1770982f13880038",
+      "withResponse": true
+    },
+    {
+      "seq": 5,
+      "atMs": 0,
+      "uuid": "ffb1",
+      "hex": "030300b0d5000000000000000000000000000025",
+      "withResponse": true
+    },
+    {
+      "seq": 6,
+      "atMs": 23399,
+      "uuid": "ffb1",
+      "hex": "040300b0d6000000000000000000000000000026",
+      "withResponse": true
+    }
+  ],
+  "rxDropped": 0,
+  "payload": {
+    "weight": 113.52,
+    "impedance": 0,
+    "bmi": 38.37,
+    "bodyFatPercent": 35.37,
+    "waterPercent": 47.18,
+    "boneMass": 3.08,
+    "muscleMass": 70.29,
+    "visceralFat": 17,
+    "physiqueRating": 1,
+    "bmr": 2095,
+    "metabolicAge": 24,
+    "impedanceTrunk20kHz": 24.5,
+    "impedanceTrunk100kHz": 23,
+    "impedanceLeftArm20kHz": 312.5,
+    "impedanceLeftArm100kHz": 276.5,
+    "impedanceRightArm20kHz": 302.5,
+    "impedanceRightArm100kHz": 265.5,
+    "impedanceLeftLeg20kHz": 243,
+    "impedanceLeftLeg100kHz": 215,
+    "impedanceRightLeg20kHz": 251,
+    "impedanceRightLeg100kHz": 220
+  }
+}

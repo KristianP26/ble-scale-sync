@@ -1,0 +1,157 @@
+{
+  "settled": {
+    "by": "disconnect",
+    "atMs": 62422
+  },
+  "reading": {
+    "weight": 113.55,
+    "impedance": 0,
+    "fromMemory": true,
+    "timestamp": "2026-06-14T18:18:44.000Z",
+    "scaleComposition": {
+      "trunk": {
+        "at20kHz": 24.2,
+        "at100kHz": 22.5
+      },
+      "leftArm": {
+        "at20kHz": 313,
+        "at100kHz": 276
+      },
+      "rightArm": {
+        "at20kHz": 302,
+        "at100kHz": 262
+      },
+      "leftLeg": {
+        "at20kHz": 246.5,
+        "at100kHz": 216.5
+      },
+      "rightLeg": {
+        "at20kHz": 252.5,
+        "at100kHz": 221.5
+      }
+    }
+  },
+  "history": [
+    {
+      "weight": 114.12,
+      "impedance": 0,
+      "fromMemory": true,
+      "timestamp": "2026-12-16T18:50:10.000Z"
+    },
+    {
+      "weight": 113.58,
+      "impedance": 0,
+      "fromMemory": true,
+      "timestamp": "2026-12-16T18:52:24.000Z",
+      "scaleComposition": {
+        "trunk": {
+          "at20kHz": 24.2,
+          "at100kHz": 23.2
+        },
+        "leftArm": {
+          "at20kHz": 317,
+          "at100kHz": 280
+        },
+        "rightArm": {
+          "at20kHz": 302,
+          "at100kHz": 263
+        },
+        "leftLeg": {
+          "at20kHz": 244.5,
+          "at100kHz": 215.5
+        },
+        "rightLeg": {
+          "at20kHz": 252.5,
+          "at100kHz": 220.5
+        }
+      }
+    }
+  ],
+  "subscribes": [
+    {
+      "seq": 0,
+      "atMs": 0,
+      "uuid": "ffb3"
+    },
+    {
+      "seq": 1,
+      "atMs": 0,
+      "uuid": "ffb2"
+    }
+  ],
+  "writes": [
+    {
+      "seq": 2,
+      "atMs": 0,
+      "uuid": "ffb1",
+      "hex": "001000b16b22e08381e001ac1770983f13880028",
+      "withResponse": true
+    },
+    {
+      "seq": 3,
+      "atMs": 0,
+      "uuid": "ffb1",
+      "hex": "010600b201ac177098000000000000000000003e",
+      "withResponse": true
+    },
+    {
+      "seq": 4,
+      "atMs": 0,
+      "uuid": "ffb1",
+      "hex": "021000b16b22e08381e001ac1770982f13880038",
+      "withResponse": true
+    },
+    {
+      "seq": 5,
+      "atMs": 0,
+      "uuid": "ffb1",
+      "hex": "030300b0d1000000000000000000000000000021",
+      "withResponse": true
+    },
+    {
+      "seq": 6,
+      "atMs": 270,
+      "uuid": "ffb1",
+      "hex": "040300b0d2000000000000000000000000000022",
+      "withResponse": true
+    },
+    {
+      "seq": 7,
+      "atMs": 1920,
+      "uuid": "ffb1",
+      "hex": "050300b0d3000000000000000000000000000023",
+      "withResponse": true
+    },
+    {
+      "seq": 8,
+      "atMs": 2310,
+      "uuid": "ffb1",
+      "hex": "060300b0d4000000000000000000000000000024",
+      "withResponse": true
+    }
+  ],
+  "rxDropped": 0,
+  "payload": {
+    "weight": 113.55,
+    "impedance": 0,
+    "bmi": 38.38,
+    "bodyFatPercent": 35.38,
+    "waterPercent": 47.17,
+    "boneMass": 3.08,
+    "muscleMass": 70.3,
+    "visceralFat": 17,
+    "physiqueRating": 1,
+    "bmr": 2095,
+    "metabolicAge": 24,
+    "impedanceTrunk20kHz": 24.2,
+    "impedanceTrunk100kHz": 22.5,
+    "impedanceLeftArm20kHz": 313,
+    "impedanceLeftArm100kHz": 276,
+    "impedanceRightArm20kHz": 302,
+    "impedanceRightArm100kHz": 262,
+    "impedanceLeftLeg20kHz": 246.5,
+    "impedanceLeftLeg100kHz": 216.5,
+    "impedanceRightLeg20kHz": 252.5,
+    "impedanceRightLeg100kHz": 221.5
+  }
+}

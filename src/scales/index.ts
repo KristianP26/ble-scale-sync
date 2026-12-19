@@ -32,6 +32,7 @@ import { EtekcityEsf551Adapter } from './etekcity-esf551.js';
 import { DigooScaleAdapter } from './digoo.js';
 import { OneByoneAdapter, OneByoneNewAdapter } from './one-byone.js';
 import { ActiveEraAdapter } from './active-era.js';
+import { AuraCurveAdapter } from './aura-curve.js';
 import { RobiS9Adapter } from './robi-s9.js';
 import { SpeedianceAdapter } from './speediance.js';
 import { HutbitAdapter } from './hutbit.js';
@@ -138,6 +139,9 @@ export const adapters: ScaleAdapter[] = [
   new OneByoneAdapter(),
   new OneByoneNewAdapter(),
   new ActiveEraAdapter(),
+  // Aura Curve (iComon 8-electrode, company id 0x28AC) before Robi S9, which
+  // would claim it by its FFB0 service and FFB3 characteristic.
+  new AuraCurveAdapter(),
   // Robi S9 (Lefu/Fitdays FFB0-new) before MGB: both use service 0xFFB0, but the
   // Robi speaks a different protocol and is matched by name or its FFB3 result
   // characteristic, so it must win before the generic MGB FFB0 fallback (#228).

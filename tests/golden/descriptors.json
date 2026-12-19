@@ -1010,6 +1010,47 @@
     ]
   },
   {
+    "name": "Aura Curve",
+    "match": {
+      "priority": 55,
+      "custom": true,
+      "names": {
+        "includes": [
+          "aura curve"
+        ]
+      },
+      "serviceUuids": [
+        "ffb0"
+      ],
+      "manufacturerId": 10412
+    },
+    "charNotifyUuid": "0000ffb300001000800000805f9b34fb",
+    "charWriteUuid": "0000ffb100001000800000805f9b34fb",
+    "characteristics": [
+      {
+        "uuid": "0000ffb100001000800000805f9b34fb",
+        "type": "write"
+      },
+      {
+        "uuid": "0000ffb300001000800000805f9b34fb",
+        "type": "notify"
+      },
+      {
+        "uuid": "0000ffb200001000800000805f9b34fb",
+        "type": "notify"
+      }
+    ],
+    "ackWithResponse": true,
+    "completionHoldMs": 8000,
+    "hooks": [
+      "onConnected",
+      "onSessionStart",
+      "buildAck",
+      "isFinal",
+      "isCompositionPending"
+    ]
+  },
+  {
     "name": "Speediance",
     "match": {
       "priority": 45,
