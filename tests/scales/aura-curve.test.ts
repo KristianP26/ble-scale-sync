@@ -209,6 +209,21 @@ describe('AuraCurveAdapter', () => {
       expect(next.isCompositionPending()).toBe(false);
     });
 
+    it('skips a resent A3 even when an A2 lands between its parts', () => {
+      // Derived: captured frames, a settled A2 placed between the two resent A3 parts.
+      const adapter = new AuraCurveAdapter();
+      adapter.onSessionStart();
+      const [part0, part1] = BSS_AURA_RESENT_A3.map((l) => l[3]);
+      const [, , resent] = feed(adapter, part0, A2_SETTLED, part1);
+      expect(resent).toBeNull();
+      adapter.buildAck(hex(part0));
+      expect(adapter.buildAck(hex(part1))?.subarray(3, 5).toString('hex')).toBe('b0eb');
+      expect(adapter.isCompositionPending()).toBe(true);
+      const [, result] = feed(adapter, A3_PART0, A3_PART1);
+      expect(result?.weight).toBe(113.52);
+      expect(adapter.isFinal(result!)).toBe(true);
+    });
+
     it('matches Fitdays on a stored A4 record', () => {
       const adapter = new AuraCurveAdapter();
       adapter.onSessionStart();

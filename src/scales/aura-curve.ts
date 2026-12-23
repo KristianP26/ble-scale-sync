@@ -135,6 +135,8 @@ class AuraSession {
   synced = false;
   /** A payload longer than one packet, until its last part arrives. */
   rx: { seq: number; len: number; parts: Buffer[] } | null = null;
+  /** `liveSeen` when the last part 0 arrived: an A2 between parts must not revive a resent A3. */
+  liveBeforeRx = false;
   /** The multi-part frame buildAck acknowledges once its last part arrives. */
   ackFor: { seq: number; type: number } | null = null;
   liveSeen = false;
@@ -292,6 +294,7 @@ export class AuraCurveAdapter
     if (d[1] <= PART_BYTES) return d[2] === 0 ? body.subarray(0, d[1]) : null;
     if (d[2] === 0) {
       this.s.rx = { seq: d[0], len: d[1], parts: [body] };
+      this.s.liveBeforeRx = this.s.liveSeen;
     } else {
       const rx = this.s.rx;
       if (!rx || rx.seq !== d[0] || d[2] !== rx.parts.length) {
@@ -350,7 +353,7 @@ export class AuraCurveAdapter
     const grams = p.readUIntBE(2, 3);
     if (grams <= 0) return null;
     // Before any A2 it is the last result, resent because its ack was lost: acked, not exported.
-    if (!this.s.liveSeen) {
+    if (!this.s.liveBeforeRx) {
       bleLog.debug(`Aura Curve A3 before any live weight (${grams / 1000} kg), a resend; skipped`);
       return null;
     }
