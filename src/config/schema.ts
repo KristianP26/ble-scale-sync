@@ -498,8 +498,12 @@ export const RuntimeSchema = z.object({
    * exporters that can backdate receive (D027). A scale that does not keep its
    * weigh-ins can lose one made during the wait.
    *
-   * node-ble only: nothing else tags 'no-reading'. Must stay far below
-   * 2^31 - 1 ms, above which setTimeout fires after 1 ms.
+   * node-ble and the mqtt-proxy watcher: nothing else tags 'no-reading'. On the
+   * proxy the wait is a hold, not a floor under a backoff: the host does not
+   * connect to that scale and the ESP32 is told not to either, other scales and
+   * broadcast readings carry on, and there is no backoff to move (#577). A
+   * reading starts no hold, a later session that goes quiet does (D058). Must
+   * stay far below 2^31 - 1 ms, above which setTimeout fires after 1 ms.
    */
   no_reading_rescan_delay: z.number().int().min(0).max(3600).default(0),
   /**

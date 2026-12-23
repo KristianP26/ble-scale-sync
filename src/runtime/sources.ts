@@ -1,4 +1,5 @@
 import { createReadingSource } from '../ble/index.js';
+import type { NoReadingHold } from '../ble/reading-source.js';
 import type { ScaleAdapter } from '../interfaces/scale-adapter.js';
 import { resolveScaleAuth, resolveUserProfile } from '../config/resolve.js';
 import { ConsecutiveFailureWatchdog } from '../ble/watchdog.js';
@@ -62,6 +63,24 @@ export async function buildReadingSource(
   const profile = () => resolveUserProfile(ctx.config.users[0], ctx.config.scale);
   const scaleAuth = () => resolveScaleAuth(ctx.config.users[0]);
 
+  // A session that connected, heard the scale and then went quiet until its idle
+  // timeout ('no-reading', D041) waits at least runtime.no_reading_rescan_delay
+  // (#475). Not after the session cap: frames other than status frames kept
+  // coming the whole time (D070), which is more likely somebody on the scale than
+  // nobody. Not after a session that heard nothing either: the watchdog counts
+  // those, and a long wait would only delay its recovery. A held pairing (#471)
+  // and a stale link (#472) are neither, so they keep their own waits.
+  // Read per call, so a reload lands with the next session that ends this way.
+  // One policy for both consumers: the poll loop waits it out as a floor under
+  // its backoff, and the mqtt-proxy watcher holds the scale for it (#577).
+  const noReadingFloor: NoReadingHold = (err) => {
+    if (bleFailureKind(err) !== 'no-reading') return undefined;
+    if (!(err instanceof SessionTimeoutError) || err.reason !== 'idle') return undefined;
+    const sec =
+      ctx.config.runtime?.no_reading_rescan_delay ?? RUNTIME_DEFAULTS.no_reading_rescan_delay;
+    return sec > 0 ? { ms: sec * 1000, label: 'runtime.no_reading_rescan_delay' } : undefined;
+  };
+
   const plan = await createReadingSource({
     bleHandler: ctx.bleHandler,
     mqttProxy: ctx.mqttProxy,
@@ -71,6 +90,7 @@ export async function buildReadingSource(
     targetMac: ctx.scaleMac,
     profile,
     scaleAuth: scaleAuth(),
+    noReadingHold: noReadingFloor,
   });
 
   if (plan.kind === 'watcher') {
@@ -170,25 +190,11 @@ export async function buildReadingSource(
       bleFailureKind(err) === 'idle'
         ? (ctx.config.runtime?.idle_rescan_delay ?? RUNTIME_DEFAULTS.idle_rescan_delay) * 1000
         : undefined,
-    // A session that connected, heard the scale and then went quiet until its
-    // idle timeout ('no-reading', D041) waits at least
-    // runtime.no_reading_rescan_delay (#475). A scale that accepts a connection
-    // all the time and keeps its weigh-ins (BF915) otherwise shows PAIR through
-    // a new session every few minutes, all day. Not after the session cap: frames
-    // other than status frames kept coming the whole time (D070), which is more
-    // likely somebody on the scale than nobody. Not after a session that heard
-    // nothing either: the watchdog counts those, and a long wait would only
-    // delay its recovery. A held pairing (#471) and a stale link (#472) are
-    // neither, so they keep their own waits.
-    // Only a floor: the backoff still advances (D041). Read per call, so a
-    // reload lands with the next session that ends this way.
-    failureDelayFloor: (err) => {
-      if (bleFailureKind(err) !== 'no-reading') return undefined;
-      if (!(err instanceof SessionTimeoutError) || err.reason !== 'idle') return undefined;
-      const sec =
-        ctx.config.runtime?.no_reading_rescan_delay ?? RUNTIME_DEFAULTS.no_reading_rescan_delay;
-      return sec > 0 ? { ms: sec * 1000, label: 'runtime.no_reading_rescan_delay' } : undefined;
-    },
+    // A scale that accepts a connection all the time and keeps its weigh-ins
+    // (BF915) otherwise shows PAIR through a new session every few minutes, all
+    // day (#475). Only a floor: the backoff still advances (D041). The rule is
+    // noReadingFloor above.
+    failureDelayFloor: noReadingFloor,
     onFailure: (err) => {
       // Idle cycles (radio alive, scale simply not advertising) must not trip
       // the watchdog (#213). Only GATT failures and dead-radio wedges count.

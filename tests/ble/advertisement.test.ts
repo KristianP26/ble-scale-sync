@@ -3,6 +3,7 @@ import {
   evaluateAdvertisement,
   GraceTimers,
   DedupWindow,
+  ConnectHold,
   ManufacturerDataCache,
   readsFromAdvertisement,
   identifiedAsAdvertisementRead,
@@ -460,5 +461,92 @@ describe('ManufacturerDataCache', () => {
     expect(c.forSession({}, 'b')).toBeUndefined();
     expect(c.forSession({}, 'a')).toEqual(md(3));
     expect(c.forSession({}, 'c')).toEqual(md(4));
+  });
+});
+
+// #577: the deadline of a scale the mqtt-proxy watcher leaves alone for a while,
+// driven by a clock the test moves.
+describe('ConnectHold', () => {
+  const MAC = 'AA:BB:CC:DD:EE:FF';
+  let nowMs = 1_000_000;
+  const hold = () => new ConnectHold(() => nowMs);
+
+  beforeEach(() => {
+    nowMs = 1_000_000;
+  });
+
+  it('is active from its start until its time is up, by address and in either case', () => {
+    const h = hold();
+    expect(h.active(MAC)).toBe(false);
+    h.start(MAC, 900_000);
+    expect(h.active(MAC)).toBe(true);
+    expect(h.active(MAC.toLowerCase())).toBe(true);
+    expect(h.active('11:22:33:44:55:66')).toBe(false);
+    nowMs += 899_999;
+    expect(h.active(MAC)).toBe(true);
+    nowMs += 1;
+    expect(h.active(MAC)).toBe(false);
+  });
+
+  it('keeps an entry whose time is up as expired until it is released', () => {
+    const h = hold();
+    expect(h.expired(MAC)).toBe(false);
+    h.start(MAC, 1000);
+    expect(h.expired(MAC)).toBe(false);
+    nowMs += 1000;
+    expect(h.expired(MAC)).toBe(true);
+    h.release(MAC);
+    expect(h.expired(MAC)).toBe(false);
+    expect(h.active(MAC)).toBe(false);
+  });
+
+  it('restarts a hold that is already running', () => {
+    const h = hold();
+    h.start(MAC, 1000);
+    nowMs += 900;
+    h.start(MAC, 1000);
+    nowMs += 900;
+    expect(h.active(MAC)).toBe(true);
+    nowMs += 100;
+    expect(h.active(MAC)).toBe(false);
+  });
+
+  it('treats a clock that stepped back as the end of the hold, not as a longer one', () => {
+    const h = hold();
+    h.start(MAC, 900_000);
+    nowMs -= 3_600_000;
+    expect(h.active(MAC)).toBe(false);
+    expect(h.expired(MAC)).toBe(true);
+  });
+
+  it('announces once per hold, and again for the next one', () => {
+    const h = hold();
+    expect(h.announce(MAC)).toBe(false);
+    h.start(MAC, 1000);
+    expect(h.announce(MAC)).toBe(true);
+    expect(h.announce(MAC)).toBe(false);
+    h.start(MAC, 1000);
+    expect(h.announce(MAC)).toBe(true);
+  });
+
+  it('clear() drops every hold', () => {
+    const h = hold();
+    h.start(MAC, 1000);
+    h.start('11:22:33:44:55:66', 1000);
+    h.clear();
+    expect(h.active(MAC)).toBe(false);
+    expect(h.active('11:22:33:44:55:66')).toBe(false);
+    expect(h.expired(MAC)).toBe(false);
+  });
+
+  it('holds at most 64 scales, oldest out', () => {
+    const h = hold();
+    const mac = (i: number) => `AA:BB:CC:DD:00:${i.toString(16).padStart(2, '0')}`;
+    for (let i = 0; i < 65; i++) h.start(mac(i), 1000);
+    expect(h.active(mac(0))).toBe(false);
+    expect(h.active(mac(64))).toBe(true);
+    expect(Array.from({ length: 65 }, (_, i) => mac(i)).filter((m) => h.active(m))).toHaveLength(
+      64,
+    );
   });
 });

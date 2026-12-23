@@ -11,6 +11,7 @@ import { resolveAdapter } from '../../scales/resolve.js';
 import {
   BoundedMap,
   BoundedSet,
+  ConnectHold,
   evaluateAdvertisement,
   GraceTimers,
   DedupWindow,
@@ -21,8 +22,14 @@ import {
   readsFromAdvertisement,
 } from '../advertisement.js';
 import { currentProfile } from '../reading-source.js';
-import type { ProfileSource, Watcher, WatcherConfig } from '../reading-source.js';
-import { bleLog, errMsg, IMPEDANCE_GRACE_MS, POST_READING_RECONNECT_MS } from '../types.js';
+import type { NoReadingHold, ProfileSource, Watcher, WatcherConfig } from '../reading-source.js';
+import {
+  bleLog,
+  errMsg,
+  IMPEDANCE_GRACE_MS,
+  POST_READING_RECONNECT_MS,
+  withTimeout,
+} from '../types.js';
 import { AsyncQueue } from '../async-queue.js';
 import { topics } from './topics.js';
 import {
@@ -36,6 +43,8 @@ import {
   addPassiveMac,
   getPassiveMacs,
   isPassiveMac,
+  getHeldMacs,
+  removeHeldMac,
 } from './client.js';
 import {
   mqttGattConnect,
@@ -43,7 +52,13 @@ import {
   buildCharMapFromPayload,
   type MqttBleDevice,
 } from './gatt.js';
-import { registerScaleMac, publishConfig } from './display.js';
+import {
+  registerScaleMac,
+  publishConfig,
+  holdScaleMac,
+  endScaleMacHold,
+  HOLD_PUBLISH_TIMEOUT_MS,
+} from './display.js';
 import { toBleDeviceInfo } from './scan.js';
 import {
   parseConnectedPayload,
@@ -61,6 +76,9 @@ import {
 
 const DEDUP_WINDOW_MS = 30_000;
 
+/** A shorter bound on the hold release at shutdown, where the process is waiting to exit. */
+const HOLD_RELEASE_AT_STOP_TIMEOUT_MS = 2_000;
+
 type GattSlot = { startedAt: number; device?: MqttBleDevice };
 
 type LifecycleHandler =
@@ -74,7 +92,9 @@ type LifecycleHandler =
  * Subscribes once and keeps the message handler attached permanently,
  * queuing matched readings so none are missed while the previous one is
  * processed. There is no cooldown after a reading: the ESP32 reconnects to a
- * scale still on by itself, see PostReadingWindow (#466).
+ * scale still on by itself, see PostReadingWindow (#466). After a session that
+ * heard the scale and went quiet until its idle timeout there can be one, see
+ * ConnectHold (#577).
  */
 export class ReadingWatcher implements Watcher {
   private queue = new AsyncQueue<RawReading>();
@@ -130,10 +150,22 @@ export class ReadingWatcher implements Watcher {
   private _subscribedTopics: string[] = [];
   /** Set at start and on every scan-results message; the liveness signal (#281). */
   private lastAdvertAt: number | null = null;
-  /** Per-MAC count of consecutive scan deferrals with no autonomous connect (#231). */
+  /** Consecutive scan deferrals with no autonomous connect (#231), keyed by uppercase MAC. */
   private deferCounts = new BoundedMap<string, number>(64, 'lru');
   /** Addresses already told at info level that their GATT session was refused (#422). */
   private readonly refusedGattLogged = new BoundedSet<string>(256);
+  /**
+   * Scales left alone for a while after a session that heard them and got no
+   * reading (#577). Checked when their next advertisement arrives.
+   */
+  private readonly holds = new ConnectHold();
+  /**
+   * Set at the top of stop(). A session that is still running when it is called
+   * ends later, and a hold started then would publish a config nobody releases.
+   */
+  private stopping = false;
+  /** The error that last started a hold and said so, so the failure log does not warn too. */
+  private heldError: unknown;
 
   constructor(
     config: MqttProxyConfig,
@@ -141,6 +173,7 @@ export class ReadingWatcher implements Watcher {
     targetMac?: string,
     profile?: ProfileSource,
     scaleAuth?: ScaleAuth,
+    private readonly noReadingHold?: NoReadingHold,
   ) {
     this.config = config;
     this.adapters = adapters;
@@ -153,6 +186,7 @@ export class ReadingWatcher implements Watcher {
     if (this.started) return;
     // Mark immediately to guard against concurrent start() calls
     this.started = true;
+    this.stopping = false;
     // A previous start that failed halfway is undone below, but reset here too:
     // a stale entry would otherwise be removed twice by the next stop().
     this._lifecycleHandlers = [];
@@ -161,6 +195,9 @@ export class ReadingWatcher implements Watcher {
     // The liveness clock starts at connect, not at the epoch, so a proxy that
     // has simply not spoken yet is not read as one that has stopped.
     this.lastAdvertAt = Date.now();
+    // A release that failed in an earlier stop() leaves its MACs held.
+    this.holds.clear();
+    for (const address of getHeldMacs()) removeHeldMac(address);
 
     const t = topics(this.config.topic_prefix, this.config.device_id);
     let client: Awaited<ReturnType<typeof getOrCreatePersistentClient>>;
@@ -341,10 +378,16 @@ export class ReadingWatcher implements Watcher {
     // The ESP32 fired its autonomous connect, so stop counting deferrals for
     // this MAC. This keeps the host fallback from racing a working autonomous
     // path (#231).
-    this.deferCounts.delete(address);
+    this.deferCounts.delete(address.toUpperCase());
     bleLog.info(
       `Received autonomous connect from ESP32 for ${address} (${data.chars.length} chars)`,
     );
+    if (this.holds.active(address)) {
+      // Firmware that has not seen the hold yet, or a connect already under way
+      // when it started. The session runs, and one that ends without a reading
+      // starts the hold again.
+      bleLog.debug(`Autonomous connect for ${address} while it is held back, running the session`);
+    }
     const sinceReading = this.postReading.sinceReading(address);
     this.handleAutonomousConnect({ address, chars: data.chars }).catch((err) =>
       this.reportGattFailure('Autonomous GATT reading', address, err, sinceReading),
@@ -354,6 +397,9 @@ export class ReadingWatcher implements Watcher {
   /** One validated scan entry: match it, classify it, queue a reading or open a GATT session. */
   private handleScanEntry(entry: ScanResultEntry): void {
     this.lastScanEntry.set(entry.address.toLowerCase(), entry);
+    // Before any branch: an expired hold must be released whatever this
+    // advertisement is, or the MAC stays out of the retained `scales`.
+    if (this.holds.expired(entry.address)) this.releaseHold(entry.address);
     const info = toBleDeviceInfo(entry);
     logAdvert(entry.address, info);
     const adapter = resolveAdapter(info, this.adapters);
@@ -435,6 +481,18 @@ export class ReadingWatcher implements Watcher {
       return;
     }
 
+    // Held after a session without a reading (#577). Only the GATT connect
+    // waits: broadcast readings above are never held.
+    if (this.holds.active(entry.address)) {
+      if (this.holds.announce(entry.address)) {
+        bleLog.debug(
+          `Not connecting to ${entry.address}: held back after a session without a reading ` +
+            '(runtime.no_reading_rescan_delay)',
+        );
+      }
+      return;
+    }
+
     // When auto_connect is enabled (default), the ESP32 connects
     // autonomously and publishes a `connected` payload handled by
     // handleAutonomousConnect(). Defer the host-initiated GATT path so
@@ -447,8 +505,9 @@ export class ReadingWatcher implements Watcher {
       // the autonomous connect keeps failing), deferring forever
       // deadlocks a GATT-only scale (#231). After a few deferrals with no
       // autonomous `connected` event, fall back to host-initiated GATT.
-      const deferred = (this.deferCounts.get(entry.address) ?? 0) + 1;
-      this.deferCounts.set(entry.address, deferred);
+      const key = entry.address.toUpperCase();
+      const deferred = (this.deferCounts.get(key) ?? 0) + 1;
+      this.deferCounts.set(key, deferred);
       if (deferred < ReadingWatcher.AUTO_CONNECT_FALLBACK_DEFERS) {
         bleLog.debug(
           `Skipping host-initiated GATT for ${entry.address}: auto_connect enabled, ` +
@@ -528,6 +587,8 @@ export class ReadingWatcher implements Watcher {
 
   /** Stop the watcher: remove listeners and unsubscribe from topics. */
   async stop(): Promise<void> {
+    this.stopping = true;
+    this.holds.clear();
     if (!this.started || !this._client) return;
 
     this.grace.clear();
@@ -549,6 +610,20 @@ export class ReadingWatcher implements Watcher {
       }
     }
     this._subscribedTopics = [];
+
+    // A scale left held stays out of the retained list, and without
+    // `ble.scale_mac` nothing lists it again. Read after the awaits above, so a
+    // hold still being published when stop() began is included.
+    const held = getHeldMacs();
+    if (held.length > 0) {
+      await withTimeout(
+        endScaleMacHold(this.config, held),
+        HOLD_RELEASE_AT_STOP_TIMEOUT_MS,
+        'Giving the held scales back to the ESP32 timed out',
+      ).catch((err) =>
+        bleLog.debug(`Could not give the held scales back to the ESP32: ${errMsg(err)}`),
+      );
+    }
 
     // The watcher opened the persistent client in start(), so it closes it.
     // Display publishes after this fall back to an ephemeral client, as they
@@ -694,12 +769,18 @@ export class ReadingWatcher implements Watcher {
           deviceName: entry.name,
           manufacturerData: toBleDeviceInfo(entry).manufacturerData,
         },
-        proxyWatcherPolicy(entry.address),
+        { ...proxyWatcherPolicy(entry.address), tagNoReading: true },
       );
       registerScaleMac(this.config, entry.address, gattAdapter).catch(() => {});
       this.postReading.noteReading(entry.address);
       this.queue.push(raw);
-      this.deferCounts.delete(entry.address);
+      this.deferCounts.delete(entry.address.toUpperCase());
+    } catch (err) {
+      // Before the finally below sends the disconnect: the ESP32 resumes
+      // scanning at once, and must already have been told to leave the scale
+      // alone by then.
+      await this.startHold('GATT reading', entry.address, err);
+      throw err;
     } finally {
       // End the reading session before dropping the disconnect relay: after a
       // timeout the abandoned waitForRawReading still holds its notification
@@ -741,7 +822,65 @@ export class ReadingWatcher implements Watcher {
       );
       return;
     }
+    // Said at info when the hold began, with this same error text; a warning
+    // on top would report a scale that was heard, and left alone on purpose,
+    // as a failure.
+    if (err !== undefined && err === this.heldError) return;
     bleLog.warn(`${kind} failed for ${address}: ${errMsg(err)}`);
+  }
+
+  /**
+   * Hold `address` if `err` ended a session that heard it and got no reading
+   * (#577). The ESP32 is told before the session's disconnect. Never throws;
+   * the caller rethrows the session's own error.
+   */
+  private async startHold(kind: string, address: string, err: unknown): Promise<void> {
+    try {
+      if (this.stopping) return;
+      const floor = this.noReadingHold?.(err);
+      if (!floor) return;
+      this.holds.start(address, floor.ms);
+      // The #231 fallback must not count the adverts of the session just ended.
+      this.deferCounts.delete(address.toUpperCase());
+      this.heldError = err;
+      bleLog.info(
+        `${kind} for ${address}: scale connected but sent no reading, not connecting to it ` +
+          `for ${floor.ms / 1000}s (${floor.label}) (${errMsg(err)})`,
+      );
+      await withTimeout(
+        holdScaleMac(this.config, address),
+        HOLD_PUBLISH_TIMEOUT_MS,
+        'Telling the ESP32 about the hold timed out',
+      );
+    } catch (holdErr) {
+      // The host still holds off if it got as far as starting one. The ESP32
+      // may connect on its own meanwhile, and that session then ends the way
+      // this one did and holds again.
+      bleLog.debug(`Could not tell the ESP32 to leave ${address} alone: ${errMsg(holdErr)}`);
+    }
+  }
+
+  /**
+   * Give a scale back to the ESP32 without delaying the advertisement that found
+   * its hold run out. Deferrals reset only on success, or the #231 fallback
+   * would never fire while the broker refuses.
+   */
+  private releaseHold(address: string): void {
+    // Taken out first, so one publish runs at a time.
+    this.holds.release(address);
+    endScaleMacHold(this.config, [address])
+      .then(() => {
+        // A session that ended meanwhile may have started a new hold.
+        if (this.holds.active(address)) return;
+        this.deferCounts.delete(address.toUpperCase());
+        bleLog.debug(`The hold on ${address} has ended`);
+      })
+      .catch((err) => {
+        if (this.holds.active(address) || this.stopping) return;
+        // Already expired, so the next advertisement retries.
+        this.holds.start(address, 0);
+        bleLog.debug(`Could not give ${address} back to the ESP32, retrying: ${errMsg(err)}`);
+      });
   }
 
   /**
@@ -854,7 +993,7 @@ export class ReadingWatcher implements Watcher {
           deviceName: info.localName,
           manufacturerData: info.manufacturerData,
         },
-        proxyWatcherPolicy(`${data.address} (autonomous)`),
+        { ...proxyWatcherPolicy(`${data.address} (autonomous)`), tagNoReading: true },
       );
       registerScaleMac(this.config, data.address, adapter).catch(() => {});
       this.postReading.noteReading(data.address);
@@ -862,6 +1001,10 @@ export class ReadingWatcher implements Watcher {
         `Autonomous GATT reading complete: ${raw.reading.weight.toFixed(2)} kg from ${data.address}`,
       );
       this.queue.push(raw);
+    } catch (err) {
+      // Same order as the host-initiated path: the hold reaches the ESP32 first.
+      await this.startHold('Autonomous GATT reading', data.address, err);
+      throw err;
     } finally {
       // Same teardown as the host-initiated path: end the session so a timed-out
       // reading releases its notification listeners.

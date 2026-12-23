@@ -88,6 +88,12 @@ const proxyState = {
    * (#422). Sent to the ESP32 so it stops autonomously connecting to them.
    */
   passiveScaleMacs: new BoundedSet<string>(MAX_KNOWN_SCALE_MACS),
+  /**
+   * Scales the host holds back after a session without a reading (#577). Left
+   * out of the `scales` the ESP32 gets, so it neither connects to them nor
+   * beeps and flushes its scan for them until the hold ends.
+   */
+  heldScaleMacs: new BoundedSet<string>(MAX_KNOWN_SCALE_MACS),
   displayUsers: [] as DisplayUser[],
 };
 
@@ -97,6 +103,7 @@ export function _resetProxyState(): void {
   proxyState.pendingConnect = null;
   proxyState.discoveredScaleMacs.clear();
   proxyState.passiveScaleMacs.clear();
+  proxyState.heldScaleMacs.clear();
   proxyState.displayUsers = [];
 }
 
@@ -110,6 +117,7 @@ export function _resetPersistentClient(): void {
 export function _resetDiscoveredMacs(): void {
   proxyState.discoveredScaleMacs.clear();
   proxyState.passiveScaleMacs.clear();
+  proxyState.heldScaleMacs.clear();
 }
 
 // ─── Persistent MQTT client (for continuous mode) ────────────────────────────
@@ -245,4 +253,17 @@ export function removePassiveMac(mac: string): void {
 
 export function getPassiveMacs(): string[] {
   return [...proxyState.passiveScaleMacs];
+}
+
+export function addHeldMac(mac: string): void {
+  proxyState.heldScaleMacs.add(mac.toUpperCase());
+}
+
+/** True when the MAC was held, so the caller knows whether anything changed. */
+export function removeHeldMac(mac: string): boolean {
+  return proxyState.heldScaleMacs.delete(mac.toUpperCase());
+}
+
+export function getHeldMacs(): string[] {
+  return [...proxyState.heldScaleMacs];
 }

@@ -483,6 +483,70 @@ export class PostReadingWindow {
   }
 }
 
+// ─── Connect hold (per address, proxy GATT sessions) ──────────────────────────
+
+/** Scales held back at once, oldest out; one per scale that ended a session without a reading. */
+const CONNECT_HOLD_MAX_ADDRESSES = 64;
+
+/**
+ * Scales the mqtt-proxy watcher does not connect to for a while (#577).
+ *
+ * A scale that accepts a connection all the time and shows a prompt on every
+ * one wakes up for each session. After a session that heard it and then went
+ * quiet until its idle timeout, the watcher leaves it alone for
+ * `runtime.no_reading_rescan_delay`, which is what the poll loop of node-ble
+ * does between sessions (D064).
+ *
+ * Holds a deadline per address and no timer: the entry is looked at when the
+ * next advertisement of that scale arrives, so there is nothing to cancel on
+ * shutdown and a failed release is retried by the advertisement after it. A
+ * clock that stepped back (an NTP sync on a board without a real-time clock)
+ * ends the hold instead of stretching it.
+ */
+export class ConnectHold {
+  private readonly holds = new BoundedMap<
+    string,
+    { from: number; until: number; announced: boolean }
+  >(CONNECT_HOLD_MAX_ADDRESSES, 'lru');
+
+  constructor(private readonly now: () => number = () => Date.now()) {}
+
+  /** Hold `address` for `ms` from now, restarting a hold that already runs. */
+  start(address: string, ms: number): void {
+    const from = this.now();
+    this.holds.set(address.toUpperCase(), { from, until: from + ms, announced: false });
+  }
+
+  /** True while the hold runs. */
+  active(address: string): boolean {
+    const hold = this.holds.get(address.toUpperCase());
+    if (!hold) return false;
+    const now = this.now();
+    return now >= hold.from && now < hold.until;
+  }
+
+  /** True for a hold whose time is up and which has not been released yet. */
+  expired(address: string): boolean {
+    return this.holds.has(address.toUpperCase()) && !this.active(address);
+  }
+
+  /** True once per hold: the first caller says why advertisements are ignored, the rest stay quiet. */
+  announce(address: string): boolean {
+    const hold = this.holds.get(address.toUpperCase());
+    if (!hold || hold.announced) return false;
+    hold.announced = true;
+    return true;
+  }
+
+  release(address: string): void {
+    this.holds.delete(address.toUpperCase());
+  }
+
+  clear(): void {
+    this.holds.clear();
+  }
+}
+
 // ─── Manufacturer data for the GATT session (per address) ─────────────────────
 
 /** A manufacturer-data entry as every transport hands it over. */

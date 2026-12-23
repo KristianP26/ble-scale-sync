@@ -297,7 +297,7 @@ All topics start with `{topic_prefix}/{device_id}/` (default `ble-proxy/esp32-bl
 | `status` | ESP32 -> Server | `"online"` / `"offline"` (retained, LWT) |
 | `error` | ESP32 -> Server | JSON with `op` (connect, auto-connect, scan, subscribe, write, read, command), `message` and, where it applies, `address` / `uuid` |
 | `scan/results` | ESP32 -> Server | JSON array of discovered devices |
-| `config` | Server -> ESP32 | Retained JSON: `scales` (MACs), `users`, `passive` (MACs read from advertisements, never connected), `autoConnect` (`false` disables the autonomous connect), `lazy_notify` (`true`: enable a notification only on `subscribe/{uuid}`) |
+| `config` | Server -> ESP32 | Retained JSON: `scales` (MACs, without a scale held back by `runtime.no_reading_rescan_delay`), `users`, `passive` (MACs read from advertisements, never connected), `autoConnect` (`false` disables the autonomous connect), `lazy_notify` (`true`: enable a notification only on `subscribe/{uuid}`) |
 | `beep` | Server -> ESP32 | Empty, or JSON with `freq` (20 to 4000 Hz), `duration` (1 to 500 ms), `repeat` (1 to 3); values outside are clamped |
 | `display/reading` | Server -> ESP32 | Display boards, unless `display_topics` is `false`: JSON with user slug, name, weight (0 to 1000), impedance and exporter list. Text is cut to 40 characters without `#`, lists to 16 rows. A bad payload is answered on `error` |
 | `display/result` | Server -> ESP32 | Display boards, unless `display_topics` is `false`: JSON with user slug, name, weight and per-exporter results, cut like `display/reading` |

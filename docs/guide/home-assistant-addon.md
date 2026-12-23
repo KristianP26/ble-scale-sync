@@ -37,7 +37,7 @@ With any transport but `local`:
 
 - the options that steer this host's adapter are left out of the config, and the log names any you set: `ble_adapter`, `auto_clear_stale_bond`, `preemptive_adapter_reset`, `adapter_privacy`, `adapter_debug_keys` and `pairing_retry_max_min`;
 - the adapter reset at startup is skipped;
-- `scan_cooldown`, `idle_rescan_delay` and `no_reading_rescan_delay` do nothing, because the add-on listens all the time.
+- `scan_cooldown` and `idle_rescan_delay` do nothing, because the add-on listens all the time; `no_reading_rescan_delay` applies only with `mqtt-proxy`.
 
 A transport that cannot run with the given options stops the add-on with an `ERROR` line naming the option to fix. It never falls back to the host adapter.
 
@@ -106,7 +106,7 @@ With `mqtt_auto` on, the add-on reads the broker address and login from the Supe
 | ------------------------- | ------- | ------------------------------------------------------------------------------------- |
 | `scan_cooldown`           | `30`    | `runtime.scan_cooldown`, `local` only, [Runtime](/guide/configuration#runtime)        |
 | `idle_rescan_delay`       | `5`     | `runtime.idle_rescan_delay`, `local` only                                             |
-| `no_reading_rescan_delay` | `0`     | `runtime.no_reading_rescan_delay`, `local` only                                       |
+| `no_reading_rescan_delay` | `0`     | `runtime.no_reading_rescan_delay`, `local` and `mqtt-proxy` only                      |
 | `retry_failed_exports`    | `true`  | `runtime.retry_failed_exports`; the queue is kept in `/data`                          |
 | `debug`                   | `false` | `runtime.debug`, verbose log for issue reports                                        |
 | `update_check`            | `true`  | `update_check`, [Update check](/guide/configuration#update-check)                     |

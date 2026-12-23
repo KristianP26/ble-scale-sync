@@ -487,6 +487,32 @@ class TestPassiveScales(unittest.TestCase):
         )
         self.assertFalse(main._auto_connect_allowed(_OTHER_MAC_STR))
 
+    def test_scale_left_out_of_scales_is_not_connected_until_a_config_lists_it_again(self):
+        # The host holds a scale back (#577) by leaving its MAC out of `scales`,
+        # which works on firmware that predates `passive`. The next config with
+        # the MAC, and no key for autoConnect, gives it back.
+        self._config({"scales": [_OTHER_MAC_STR]})
+        self.assertFalse(main._auto_connect_allowed(_MAC_STR))
+        self.assertIsNone(main._find_scale_in_raw([_raw_entry(_MAC_BYTES)]))
+        self._config({"scales": [_MAC_STR, _OTHER_MAC_STR]})
+        self.assertTrue(main._auto_connect)
+        self.assertTrue(main._auto_connect_allowed(_MAC_STR))
+        self.assertEqual(main._find_scale_in_raw([_raw_entry(_MAC_BYTES)])[0], _MAC_STR)
+
+    def test_scale_left_out_of_scales_does_not_beep(self):
+        # Held back by the host (#577): the ESP32 must not beep for it either.
+        self._config({"scales": [_OTHER_MAC_STR]})
+        orig_time, orig_beep = main.time, main._last_beep_time
+        main.time = types.SimpleNamespace(ticks_ms=lambda: 10**9, ticks_diff=lambda a, b: a - b)
+        main._last_beep_time = None
+        try:
+            main._check_scale_beep([{"address": _MAC_STR}])
+            self.assertIsNone(main._last_beep_time)
+            main._check_scale_beep([{"address": _OTHER_MAC_STR}])
+            self.assertEqual(main._last_beep_time, 10**9)
+        finally:
+            main.time, main._last_beep_time = orig_time, orig_beep
+
     def test_passive_scale_still_beeps(self):
         # _check_scale_beep keys on _scale_macs only, so a passive scale keeps
         # its instant beep.

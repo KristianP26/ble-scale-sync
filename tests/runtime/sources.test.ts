@@ -64,6 +64,7 @@ import type { AppContext } from '../../src/runtime/context.js';
 import type { ScaleAdapter } from '../../src/interfaces/scale-adapter.js';
 import { tagBleFailure } from '../../src/ble/failure-kind.js';
 import { currentProfile } from '../../src/ble/reading-source.js';
+import type { NoReadingHold } from '../../src/ble/reading-source.js';
 import type { ProfileSource } from '../../src/ble/reading-source.js';
 
 const ADAPTERS = [{ name: 'A' }] as unknown as ScaleAdapter[];
@@ -129,6 +130,7 @@ describe('buildReadingSource() wiring (#186, #246)', () => {
       targetMac: ctx.scaleMac,
       profile: expect.any(Function),
       scaleAuth: { pin: 1234, userIndex: 2 },
+      noReadingHold: expect.any(Function),
     });
     const { profile } = h.createReadingSource.mock.calls[0][0] as { profile: ProfileSource };
     expect(currentProfile(profile)).toEqual({ __profile: 'sentinel' });
@@ -469,6 +471,46 @@ describe('buildReadingSource() wiring (#186, #246)', () => {
     expect(bundle.failureDelayFloor).toBeUndefined();
   });
 
+  // #577: the mqtt-proxy watcher holds a scale for the same time the poll loop
+  // waits, so the hook it gets is the poll floor's own rule, not a second copy.
+  it('hands the watcher the floor of the poll plan as its hold, read from config on every call (#577)', async () => {
+    h.createReadingSource.mockResolvedValue({ kind: 'poll', appliesGraceFloor: false });
+    const runtime: { scan_cooldown: number; no_reading_rescan_delay?: number } = {
+      scan_cooldown: 5,
+      no_reading_rescan_delay: 60,
+    };
+    const ctx = makeCtx({
+      bleHandler: 'mqtt-proxy',
+      mqttProxy: { broker_url: 'x' } as never,
+      config: { users: [{}], scale: {}, runtime } as never,
+    });
+    const bundle = await buildReadingSource(ctx, ADAPTERS, 7, 30);
+    const { noReadingHold } = h.createReadingSource.mock.calls[0][0] as {
+      noReadingHold: NoReadingHold;
+    };
+    const idle = (message: string) =>
+      tagBleFailure(new SessionTimeoutError(message, 'idle'), 'no-reading');
+
+    expect(noReadingHold(idle('GATT reading timeout for X'))).toEqual({
+      ms: 60_000,
+      label: 'runtime.no_reading_rescan_delay',
+    });
+    // The poll plan's floor is the same function.
+    expect(bundle.failureDelayFloor?.(idle('x'))).toEqual(noReadingHold(idle('x')));
+    runtime.no_reading_rescan_delay = 900;
+    expect(noReadingHold(idle('x'))?.ms).toBe(900_000);
+    // Only an idle timeout after a frame: a cap, a silent session and any other error are not held.
+    expect(
+      noReadingHold(tagBleFailure(new SessionTimeoutError('cap', 'cap'), 'no-reading')),
+    ).toBeUndefined();
+    expect(noReadingHold(new SessionTimeoutError('silent', 'idle'))).toBeUndefined();
+    expect(noReadingHold(new Error('Scale disconnected before reading completed'))).toBeUndefined();
+    runtime.no_reading_rescan_delay = 0;
+    expect(noReadingHold(idle('x'))).toBeUndefined();
+    delete runtime.no_reading_rescan_delay;
+    expect(noReadingHold(idle('x'))).toBeUndefined();
+  });
+
   it('watcher plan: leaves failureDelayMs unset, so a wedged proxy still backs off', async () => {
     h.createReadingSource.mockResolvedValue(watcherPlan('Error processing ESPHome reading'));
     const ctx = makeCtx({ bleHandler: 'esphome-proxy', esphomeProxy: { host: 'h' } as never });
@@ -548,9 +590,9 @@ describe('src/run.ts wiring (#475)', () => {
     );
   });
 
-  it('warns about runtime.no_reading_rescan_delay outside continuous mode or off node-ble', () => {
+  it('warns about runtime.no_reading_rescan_delay outside continuous mode or off node-ble and mqtt-proxy', () => {
     expect(RUN_TS).toMatch(
-      /\(ctx\.config\.runtime\?\.no_reading_rescan_delay \?\? 0\) > 0 &&\s*\(!initialResolved\.continuousMode \|\| resolveHandlerKey\(ctx\.bleHandler\) !== 'node-ble'\)/,
+      /\(ctx\.config\.runtime\?\.no_reading_rescan_delay \?\? 0\) > 0 &&\s*\(!initialResolved\.continuousMode \|\|\s*!\['node-ble', 'mqtt-proxy'\]\.includes\(resolveHandlerKey\(ctx\.bleHandler\)\)\)/,
     );
   });
 });

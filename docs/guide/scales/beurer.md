@@ -145,7 +145,7 @@ Defaults are in the [BLE reference](/guide/configuration#ble). Each applies on t
 - **`adapter_debug_keys: true`**: for a scale that pairs with the public debug key and asks for a code on every connection, see [Keep a pairing made with the debug key](#keep-a-pairing-made-with-the-debug-key).
 - **`preemptive_adapter_reset: false`**: skips the adapter power-cycle after each session. It does not cause lost pairings. Turn it back on if the adapter starts missing the scale.
 - **`session_timeout_sec`**: shorter sessions free a scale that does not weigh while connected, such as the BF500.
-- **`runtime.no_reading_rescan_delay`**: a pause after a session without a reading, for a scale that accepts a connection all the time, such as the BF915.
+- **`runtime.no_reading_rescan_delay`**: a pause after a session without a reading, for a scale that accepts a connection all the time, such as the BF915, or the BF500 over `mqtt-proxy`.
 
 ## Troubleshooting
 

@@ -309,9 +309,10 @@ configuration:
   no_reading_rescan_delay:
     name: Minimum wait after a session without a reading (seconds)
     description: >-
-      Local transport only. Seconds to wait after a session without a reading,
-      0 to 3600, for a scale that stays connectable; a weigh-in arriving more
-      than 5 minutes late reaches only exporters that can record a past one.
+      Local and mqtt-proxy transports only. Seconds to leave a scale alone
+      after a session without a reading, 0 to 3600, for a scale that stays
+      connectable; a weigh-in arriving more than 5 minutes late reaches only
+      exporters that can record a past one.
   reset_bluetooth:
     name: Reset Bluetooth adapter on startup
     description: >-

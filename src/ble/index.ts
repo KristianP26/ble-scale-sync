@@ -2,7 +2,7 @@ import type { ScaleAdapter, ScaleAuth } from '../interfaces/scale-adapter.js';
 import type { MqttProxyConfig, EsphomeProxyConfig, HaBluetoothConfig } from '../config/schema.js';
 import type { ScanOptions, ScanResult, BleHandlerName } from './types.js';
 import type { RawReading } from './shared.js';
-import type { ProfileSource, Watcher } from './reading-source.js';
+import type { NoReadingHold, ProfileSource, Watcher } from './reading-source.js';
 import { bleLog, errMsg } from './types.js';
 import { HANDLER_LABELS, rethrowAsTransportError } from './transport-availability.js';
 import type { HandlerKey } from './transport-availability.js';
@@ -135,6 +135,13 @@ export interface ReadingSourceOptions {
   /** Evaluated per GATT session when it is a function (#331). */
   profile: ProfileSource;
   scaleAuth?: ScaleAuth;
+  /**
+   * How long the mqtt-proxy watcher leaves a scale alone after a session that
+   * heard it and got no reading (#577). The one place that policy lives is
+   * `runtime.no_reading_rescan_delay` in the runtime; the other transports do
+   * not take it.
+   */
+  noReadingHold?: NoReadingHold;
 }
 
 /**
@@ -166,6 +173,7 @@ export async function createReadingSource(opts: ReadingSourceOptions): Promise<R
       opts.targetMac,
       opts.profile,
       opts.scaleAuth,
+      opts.noReadingHold,
     );
     return { kind: 'watcher', watcher, failureLogPrefix: 'Error processing reading' };
   }

@@ -82,4 +82,6 @@ The log notes this at info level. It is not an error:
 
 A scale that stays connectable after its display goes dark, such as the Yunmai Mini 2, is connected again on each advertisement. Each session that opens within 60 s of the previous one is logged the same way (at debug level after the first). A session that opens later and ends without a reading is reported as a failure. Once the scale is off, no proxy connection slot is held.
 
+With `mqtt-proxy`, `runtime.no_reading_rescan_delay` (seconds, default `0`) pauses reconnecting to a scale that wakes on every connection. After a session where the scale answered and then sent nothing for 60 s, the app and ESP32 leave it alone that long. Set `ble.scale_mac` too, or after a restart the ESP32 can keep connecting until a reading. Other scales and broadcast readings carry on. A display board hides the scale icon while its only known scale is held. A second person who steps on is read until the first session without a reading ends. A weigh-in during the wait can be lost or late. `esphome-proxy` ignores the option.
+
 On the host adapter (`auto`), a session that receives nothing for `ble.session_timeout_sec` (default 120 s) ends with `Timed out waiting for a complete scale reading`. See [BLE options](/guide/configuration#ble).

@@ -18,6 +18,14 @@ export function currentProfile(src: ProfileSource | undefined): UserProfile | un
 }
 
 /**
+ * What a watcher asks the runtime when a GATT session ended without a reading:
+ * how long to leave the scale alone, or undefined for not at all (#577). Given
+ * the error that ended the session and read at that moment, so a hot-reloaded
+ * `runtime.no_reading_rescan_delay` applies to the next session that ends so.
+ */
+export type NoReadingHold = (err: unknown) => { ms: number; label: string } | undefined;
+
+/**
  * Config delivered to a {@link Watcher} on construction and on hot reload. The
  * shape is uniform across transports; a watcher ignores fields it does not use
  * (ha-bluetooth reads no GATT, so it ignores `scaleAuth`).

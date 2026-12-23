@@ -120,8 +120,9 @@ export const POLL_CYCLE_TIMEOUT_MS = 900_000;
  * Proxy handlers (mqtt-proxy, esphome-proxy) and the noble-based stacks talk
  * to a different transport and do not need this floor; the orchestrator gates
  * application based on the resolved handler. See #143. The proxy watchers keep
- * no distance at all; how their session after a reading is logged is
- * POST_READING_RECONNECT_MS.
+ * no distance after a reading; how their session after a reading is logged is
+ * POST_READING_RECONNECT_MS. After a session without one the mqtt-proxy watcher
+ * holds the scale for runtime.no_reading_rescan_delay (#577, ConnectHold).
  */
 export const POST_DISCONNECT_GRACE_MS = 25_000;
 

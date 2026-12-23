@@ -15,6 +15,7 @@ import { bleLog, POST_READING_RECONNECT_MS, SessionTimeoutError } from '../../sr
 import { _resetPeerInput } from '../../src/ble/peer-input.js';
 import { topics } from '../../src/ble/handler-mqtt-proxy/topics.js';
 import { bleFailureKind } from '../../src/ble/failure-kind.js';
+import type { NoReadingHold } from '../../src/ble/reading-source.js';
 import { M1690_PROTOCOL_VERSION_REPLY } from '../helpers/yunmai-m1690.js';
 import {
   MI2_422_CHAR_UUIDS,
@@ -3662,6 +3663,34 @@ describe('handler-mqtt-proxy', () => {
     });
   });
 
+  // Shared by the two GATT-session describes below (#466, #577).
+  const lines = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.map((c) => String(c[0]));
+  const CHARS = [
+    { uuid: GATT_NOTIFY_UUID, properties: ['notify'] },
+    { uuid: GATT_WRITE_UUID, properties: ['write'] },
+  ];
+
+  /** Answer a connect command and, while `notify.on`, every write with a reading. */
+  function wireScale(notify = { on: false }): void {
+    const origPublish = mockClient.publishAsync;
+    mockClient.publishAsync = vi.fn(async (topic: string, payload?: string | Buffer) => {
+      if (topic === `${PREFIX}/connect`) {
+        queueMicrotask(() =>
+          mockClient._simulateMessage(`${PREFIX}/connected`, JSON.stringify({ chars: CHARS })),
+        );
+      }
+      if (topic === `${PREFIX}/write/${GATT_WRITE_UUID}` && notify.on) {
+        queueMicrotask(() => {
+          const buf = Buffer.alloc(4);
+          buf.writeUInt16LE(9000, 0); // 90.00 kg
+          buf.writeUInt16LE(520, 2); // impedance 520
+          mockClient._simulateMessage(`${PREFIX}/notify/${GATT_NOTIFY_UUID}`, buf);
+        });
+      }
+      return origPublish(topic, payload);
+    });
+  }
+
   /**
    * #466: after a reading the ESP32 resumes scanning and connects to the scale
    * again by itself while it is still on (firmware auto-connect), and the host
@@ -3673,33 +3702,6 @@ describe('handler-mqtt-proxy', () => {
     const NO_WEIGH_IN =
       /session opened \d+\.\d s after the last reading, while the scale was still on, ended without a new weigh-in/;
     const settle = () => new Promise((r) => setTimeout(r, 50));
-    const lines = (spy: { mock: { calls: unknown[][] } }) =>
-      spy.mock.calls.map((c) => String(c[0]));
-    const CHARS = [
-      { uuid: GATT_NOTIFY_UUID, properties: ['notify'] },
-      { uuid: GATT_WRITE_UUID, properties: ['write'] },
-    ];
-
-    /** Answer a connect command and, while `notify.on`, every write with a reading. */
-    function wireScale(notify: { on: boolean }): void {
-      const origPublish = mockClient.publishAsync;
-      mockClient.publishAsync = vi.fn(async (topic: string, payload?: string | Buffer) => {
-        if (topic === `${PREFIX}/connect`) {
-          queueMicrotask(() =>
-            mockClient._simulateMessage(`${PREFIX}/connected`, JSON.stringify({ chars: CHARS })),
-          );
-        }
-        if (topic === `${PREFIX}/write/${GATT_WRITE_UUID}` && notify.on) {
-          queueMicrotask(() => {
-            const buf = Buffer.alloc(4);
-            buf.writeUInt16LE(9000, 0); // 90.00 kg
-            buf.writeUInt16LE(520, 2); // impedance 520
-            mockClient._simulateMessage(`${PREFIX}/notify/${GATT_NOTIFY_UUID}`, buf);
-          });
-        }
-        return origPublish(topic, payload);
-      });
-    }
 
     const autonomousConnect = () =>
       mockClient._simulateMessage(
@@ -3873,6 +3875,747 @@ describe('handler-mqtt-proxy', () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+  });
+
+  /**
+   * #577: a scale that accepts a connection all the time and wakes up for each
+   * one. After a session that heard it and went quiet until the idle timeout,
+   * the watcher leaves that scale alone for runtime.no_reading_rescan_delay:
+   * the host does not connect and the ESP32 is told not to.
+   */
+  describe('runtime.no_reading_rescan_delay on the watcher (#577)', () => {
+    const MAC = 'AA:BB:CC:DD:EE:FF';
+    const OTHER = '11:22:33:44:55:66';
+    const HOLD_MS = 900_000;
+    const TIMEOUT_LINE = `GATT reading timeout for ${MAC}`;
+
+    /** The runtime's rule, as buildReadingSource wires it: an idle timeout after a frame. */
+    const delay = { sec: 900 };
+    const policy: NoReadingHold = (err) =>
+      bleFailureKind(err) === 'no-reading' &&
+      err instanceof SessionTimeoutError &&
+      err.reason === 'idle' &&
+      delay.sec > 0
+        ? { ms: delay.sec * 1000, label: 'runtime.no_reading_rescan_delay' }
+        : undefined;
+
+    const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+    const published = () =>
+      (mockClient.publishAsync as ReturnType<typeof vi.fn>).mock.calls as Array<
+        [string, string | Buffer | undefined]
+      >;
+    const connects = () =>
+      published()
+        .filter((c) => c[0] === `${PREFIX}/connect`)
+        .map((c) => (JSON.parse(String(c[1])) as { address: string }).address);
+    const configs = () =>
+      published()
+        .filter((c) => c[0] === `${PREFIX}/config`)
+        .map((c) => JSON.parse(String(c[1])) as Record<string, unknown>);
+    const rejected = () =>
+      mockClient._simulateMessage(`${PREFIX}/notify/${GATT_NOTIFY_UUID}`, Buffer.from([0x10]));
+    const scan = (address = MAC) =>
+      mockClient._simulateMessage(
+        `${PREFIX}/scan/results`,
+        JSON.stringify([{ address, name: 'GattScale', rssi: -50, services: [] }]),
+      );
+    const autonomous = (address = MAC) =>
+      mockClient._simulateMessage(
+        `${PREFIX}/connected`,
+        JSON.stringify({ autonomous: true, address, chars: CHARS }),
+      );
+
+    async function setup(opts: {
+      autoConnect: boolean;
+      target?: string;
+      hold?: NoReadingHold;
+      notify?: { on: boolean };
+    }) {
+      vi.useFakeTimers();
+      // Wired before start(), so the wrapper sees the seed publish too.
+      wireScale(opts.notify);
+      const config = { ...MQTT_PROXY_CONFIG, auto_connect: opts.autoConnect };
+      const watcher = new ReadingWatcher(
+        config,
+        [createGattAdapter()],
+        opts.target,
+        PROFILE,
+        undefined,
+        opts.hold ?? policy,
+      );
+      await watcher.start();
+      return watcher;
+    }
+
+    /** A host-initiated session that hears one frame and then goes quiet. Returns the end time. */
+    async function heardThenQuiet(address = MAC): Promise<number> {
+      scan(address);
+      await advance(10);
+      rejected();
+      await advance(60_000);
+      return Date.now();
+    }
+
+    /** The same over an autonomous connect. Returns the end time. */
+    async function autonomousThenQuiet(): Promise<number> {
+      autonomous();
+      await advance(10);
+      rejected();
+      await advance(60_000);
+      return Date.now();
+    }
+
+    /** Make config publishes fail (`times` of them) from now on. */
+    function failConfigPublishes(times: number): void {
+      const wired = mockClient.publishAsync;
+      let left = times;
+      mockClient.publishAsync = vi.fn(async (topic: string, payload?: string | Buffer) => {
+        if (topic === `${PREFIX}/config` && left > 0) {
+          left--;
+          throw new Error('broker busy');
+        }
+        return wired(topic, payload);
+      });
+    }
+
+    /** Leave the next config publish pending; the returned function lets it through. */
+    function stallConfigPublish(): () => void {
+      const wired = mockClient.publishAsync;
+      let letThrough!: () => void;
+      const gate = new Promise<void>((resolve) => (letThrough = resolve));
+      let stalled = false;
+      mockClient.publishAsync = vi.fn(async (topic: string, payload?: string | Buffer) => {
+        if (topic === `${PREFIX}/config` && !stalled) {
+          stalled = true;
+          await gate;
+        }
+        return wired(topic, payload);
+      });
+      return letThrough;
+    }
+
+    beforeEach(() => {
+      delay.sec = 900;
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('holds a scale after a host-initiated session that heard it and timed out idle, then connects again', async () => {
+      const warn = vi.spyOn(bleLog, 'warn').mockImplementation(() => {});
+      const info = vi.spyOn(bleLog, 'info').mockImplementation(() => {});
+      const debug = vi.spyOn(bleLog, 'debug').mockImplementation(() => {});
+      setDisplayUsers([{ slug: 'a', name: 'A', weight_range: { min: 40, max: 100 } }]);
+      const watcher = await setup({ autoConnect: false, target: MAC });
+
+      const heldAt = await heardThenQuiet();
+      expect(connects()).toEqual([MAC]);
+      expect(lines(info)).toContain(
+        `GATT reading for ${MAC}: scale connected but sent no reading, not connecting to it ` +
+          `for 900s (runtime.no_reading_rescan_delay) (${TIMEOUT_LINE})`,
+      );
+      // Reported once, at info; not a failure.
+      expect(lines(warn).filter((l) => l.includes('failed for'))).toEqual([]);
+
+      // The ESP32 hears it before the session's disconnect: the scale is out of
+      // its list, and the users the display shows stay.
+      const order = published().map((c) => c[0]);
+      const holdConfig = order.lastIndexOf(`${PREFIX}/config`);
+      expect(order.indexOf(`${PREFIX}/disconnect`, holdConfig)).toBeGreaterThan(holdConfig);
+      expect(configs().at(-1)).toMatchObject({ scales: [], users: [{ slug: 'a' }] });
+
+      // Advertisements keep arriving the whole time and are ignored, with one debug line.
+      for (const at of [1_000, 300_000, 899_000]) {
+        await advance(heldAt + at - Date.now());
+        scan();
+        await advance(10);
+      }
+      expect(connects()).toEqual([MAC]);
+      expect(
+        lines(debug).filter((l) => l.startsWith(`Not connecting to ${MAC}: held back`)),
+      ).toHaveLength(1);
+
+      // After the delay the next advertisement connects again and gives the scale back.
+      await advance(heldAt + HOLD_MS + 1 - Date.now());
+      scan();
+      await advance(10);
+      expect(connects()).toEqual([MAC, MAC]);
+      expect(configs().at(-1)).toMatchObject({ scales: [MAC] });
+      await watcher.stop();
+    });
+
+    it('holds on the autonomous path: the ESP32 is told before the disconnect and gets the scale back after the delay', async () => {
+      const warn = vi.spyOn(bleLog, 'warn').mockImplementation(() => {});
+      const info = vi.spyOn(bleLog, 'info').mockImplementation(() => {});
+      const watcher = await setup({ autoConnect: true, target: MAC });
+
+      const heldAt = await autonomousThenQuiet();
+
+      expect(lines(info)).toContain(
+        `Autonomous GATT reading for ${MAC}: scale connected but sent no reading, not connecting ` +
+          `to it for 900s (runtime.no_reading_rescan_delay) (GATT reading timeout for ${MAC} (autonomous))`,
+      );
+      expect(lines(warn).filter((l) => l.includes('failed for'))).toEqual([]);
+      const order = published().map((c) => c[0]);
+      const holdConfig = order.lastIndexOf(`${PREFIX}/config`);
+      expect(order.indexOf(`${PREFIX}/disconnect`, holdConfig)).toBeGreaterThan(holdConfig);
+      expect(configs().at(-1)).toMatchObject({ scales: [] });
+
+      // Nothing publishes the scale back while the hold runs.
+      await advance(HOLD_MS - 1_000);
+      scan();
+      await advance(10);
+      expect(configs().at(-1)).toMatchObject({ scales: [] });
+
+      await advance(heldAt + HOLD_MS + 1 - Date.now());
+      scan();
+      await advance(10);
+      expect(configs().at(-1)).toMatchObject({ scales: [MAC] });
+      await watcher.stop();
+    });
+
+    it('counts the auto_connect deferrals again after a hold, so the fallback does not fire at once (#231)', async () => {
+      const warn = vi.spyOn(bleLog, 'warn').mockImplementation(() => {});
+      const debug = vi.spyOn(bleLog, 'debug').mockImplementation(() => {});
+      // No scale_mac: the ESP32 knows nothing, so the third advertisement falls
+      // back to a host-initiated session.
+      const watcher = await setup({ autoConnect: true });
+      scan();
+      scan();
+      await advance(10);
+      scan();
+      await advance(10);
+      expect(lines(warn).filter((l) => l.includes('falling back'))).toHaveLength(1);
+      rejected();
+      await advance(60_000);
+      const heldAt = Date.now();
+      expect(connects()).toEqual([MAC]);
+      expect(configs()).toEqual([]);
+
+      await advance(heldAt + HOLD_MS + 1 - Date.now());
+      scan();
+      await advance(10);
+      expect(connects()).toEqual([MAC]);
+      expect(lines(debug).filter((l) => l.includes('(defer 1/3)')).length).toBeGreaterThan(1);
+      expect(lines(warn).filter((l) => l.includes('falling back'))).toHaveLength(1);
+      await watcher.stop();
+    });
+
+    // Publishing an empty set would wipe the retained list, other scales included.
+    it('publishes no config for a held scale it never discovered, and still does not connect', async () => {
+      vi.spyOn(bleLog, 'info').mockImplementation(() => {});
+      const watcher = await setup({ autoConnect: true });
+      await autonomousThenQuiet();
+      // Past the #231 fallback count.
+      for (let i = 0; i < 4; i++) {
+        scan();
+        await advance(10);
+      }
+      expect(configs()).toEqual([]);
+      expect(connects()).toEqual([]);
+      await watcher.stop();
+      expect(configs()).toEqual([]);
+    });
+
+    it.each([
+      ['starts', 0, 900, true],
+      ['does not start', 900, 0, false],
+    ])(
+      'reads the delay when the session ends: a hold %s after the value went %s -> %s',
+      async (_what, atStart, atEnd, held) => {
+        const warn = vi.spyOn(bleLog, 'warn').mockImplementation(() => {});
+        vi.spyOn(bleLog, 'info').mockImplementation(() => {});
+        delay.sec = atStart;
+        const watcher = await setup({ autoConnect: false, target: MAC });
+        scan();
+        await advance(10);
+        rejected();
+        delay.sec = atEnd;
+        await advance(60_000);
+
+        await advance(5_000);
+        scan();
+        await advance(10);
+        expect(connects()).toEqual(held ? [MAC] : [MAC, MAC]);
+        expect(lines(warn).filter((l) => l.includes('GATT reading failed for'))).toHaveLength(
+          held ? 0 : 1,
+        );
+        await watcher.stop();
+      },
+    );
+
+    it('keeps a running hold when the value is lowered to 0 meanwhile', async () => {
+      vi.spyOn(bleLog, 'info').mockImplementation(() => {});
+      const watcher = await setup({ autoConnect: false, target: MAC });
+      const heldAt = await heardThenQuiet();
+      delay.sec = 0;
+      await advance(heldAt + 100_000 - Date.now());
+      scan();
+      await advance(10);
+      expect(connects()).toEqual([MAC]);
+      await watcher.stop();
+    });
+
+    it('stop() during a hold gives the scale back to the ESP32 before it closes the client', async () => {
+      vi.spyOn(bleLog, 'info').mockImplementation(() => {});
+      const { getHeldMacs } = await import('../../src/ble/handler-mqtt-proxy/client.js');
+      const watcher = await setup({ autoConnect: false, target: MAC });
+      await heardThenQuiet();
+      expect(configs().at(-1)).toMatchObject({ scales: [] });
+      expect(getHeldMacs()).toEqual([MAC]);
+
+      await watcher.stop();
+
+      expect(configs().at(-1)).toMatchObject({ scales: [MAC] });
+      expect(getHeldMacs()).toEqual([]);
+      const lastConfigCall = (mockClient.publishAsync as Mock).mock.invocationCallOrder.at(-1)!;
+      expect(mockClient.endAsync.mock.invocationCallOrder[0]).toBeGreaterThan(lastConfigCall);
+    });
+
+    it('does not hold a scale after a reading, and a session after it that goes quiet holds it (D058)', async () => {
+      const warn = vi.spyOn(bleLog, 'warn').mockImplementation(() => {});
+      const info = vi.spyOn(bleLog, 'info').mockImplementation(() => {});
+      const notify = { on: true };
+      const watcher = await setup({ autoConnect: false, target: MAC, notify });
+
+      const reading = watcher.nextReading();
+      scan();
+      await advance(10);
+      expect((await reading).reading.weight).toBe(90);
+      expect(configs().at(-1)).toMatchObject({ scales: [MAC] });
+      expect(lines(info).filter((l) => l.includes('not connecting to it'))).toEqual([]);
+
+      // No distance after a reading: the next advertisement connects at once.
+      notify.on = false;
+      scan();
+      await advance(10);
+      expect(connects()).toEqual([MAC, MAC]);
+      rejected();
+      await advance(60_000);
+
+      expect(lines(info).filter((l) => l.includes('not connecting to it'))).toHaveLength(1);
+      // The D058 line is still there, and nothing warns.
+      expect(
+        lines(info).filter((l) => /session opened \d+\.\d s after the last reading/.test(l)),
+      ).toHaveLength(1);
+      expect(lines(warn).filter((l) => l.includes('failed for'))).toEqual([]);
+      await watcher.stop();
+    });
+
+    it('hands the hook the tagged idle timeout on both paths', async () => {
+      vi.spyOn(bleLog, 'info').mockImplementation(() => {});
+      vi.spyOn(bleLog, 'warn').mockImplementation(() => {});
+      const hook = vi.fn(() => undefined);
+      const watcher = await setup({ autoConnect: true, target: MAC, hold: hook });
+      autonomous();
+      await advance(10);
+      rejected();
+      await advance(60_000);
+      await watcher.stop();
+
+      const hostWatcher = await setup({ autoConnect: false, target: MAC, hold: hook });
+      await heardThenQuiet();
+      await hostWatcher.stop();
+
+      expect(hook).toHaveBeenCalledTimes(2);
+      for (const [err] of hook.mock.calls as unknown as unknown[][]) {
+        expect(err).toBeInstanceOf(SessionTimeoutError);
+        expect((err as SessionTimeoutError).reason).toBe('idle');
+        expect(bleFailureKind(err)).toBe('no-reading');
+      }
+    });
+
+    it('holds per scale: another scale is still connected, and its advertisements are not ignored', async () => {
+      vi.spyOn(bleLog, 'info').mockImplementation(() => {});
+      // No scale_mac: it filters the batch down to its own scale.
+      const watcher = await setup({ autoConnect: false });
+      await heardThenQuiet();
+      // The slot is free here, so a hold that did not work would connect again;
+      // asked before the other scale's session occupies the slot.
+      scan();
+      await advance(10);
+      expect(connects()).toEqual([MAC]);
+      scan(OTHER);
+      await advance(10);
+      expect(connects()).toEqual([MAC, OTHER]);
+      await watcher.stop();
+    });
+
+    it('keeps a held scale out of the list when another scale registers, and leaves autoConnect alone', async () => {
+      vi.spyOn(bleLog, 'info').mockImplementation(() => {});
+      const watcher = await setup({ autoConnect: true, target: MAC });
+      await autonomousThenQuiet();
+
+      await registerScaleMac(MQTT_PROXY_CONFIG, OTHER);
+      const last = configs().at(-1)!;
+      expect(last.scales).toEqual([OTHER]);
+      expect(last).not.toHaveProperty('autoConnect');
+
+      // Next to a scale read from its advertisements the held one is not mixed into `passive`.
+      await registerScaleMac(
+        MQTT_PROXY_CONFIG,
+        '77:88:99:AA:BB:CC',
+        createPassiveAdapter('complete'),
+      );
+      expect(configs().at(-1)).toMatchObject({
+        scales: [OTHER, '77:88:99:AA:BB:CC'],
+        passive: ['77:88:99:AA:BB:CC'],
+      });
+      await watcher.stop();
+    });
+
+    it.each([
+      [
+        'a session that heard nothing',
+        async () => {
+          scan();
+          await advance(70_000);
+        },
+      ],
+      [
+        'the session cap',
+        async () => {
+          scan();
+          await advance(10);
+          for (let t = 0; t < 90_000; t += 30_000) {
+            rejected();
+            await advance(30_000);
+          }
+        },
+      ],
+      [
+        'a disconnect by the scale after a frame',
+        async () => {
+          scan();
+          await advance(10);
+          rejected();
+          await advance(1_000);
+          mockClient._simulateMessage(`${PREFIX}/disconnected`, '');
+          await advance(10);
+        },
+      ],
+    ])('does not hold after %s', async (_what, drive) => {
+      const warn = vi.spyOn(bleLog, 'warn').mockImplementation(() => {});
+      vi.spyOn(bleLog, 'info').mockImplementation(() => {});
+      const watcher = await setup({ autoConnect: false, target: MAC });
+      await drive();
+      expect(lines(warn).filter((l) => l.includes('GATT reading failed for'))).toHaveLength(1);
+      expect(configs().at(-1)).toMatchObject({ scales: [MAC] });
+      scan();
+      await advance(10);
+      expect(connects()).toEqual([MAC, MAC]);
+      await watcher.stop();
+    });
+
+    it('with the delay at 0 nothing changes: the same warning and no hold', async () => {
+      const warn = vi.spyOn(bleLog, 'warn').mockImplementation(() => {});
+      const info = vi.spyOn(bleLog, 'info').mockImplementation(() => {});
+      delay.sec = 0;
+      const watcher = await setup({ autoConnect: false, target: MAC });
+      await heardThenQuiet();
+      expect(lines(warn)).toContain(`GATT reading failed for ${MAC}: ${TIMEOUT_LINE}`);
+      expect(lines(info).filter((l) => l.includes('not connecting to it'))).toEqual([]);
+      expect(configs().at(-1)).toMatchObject({ scales: [MAC] });
+      scan();
+      await advance(10);
+      expect(connects()).toEqual([MAC, MAC]);
+      await watcher.stop();
+    });
+
+    it('lets an autonomous connect through while the scale is held, and a session without a reading holds it again', async () => {
+      const info = vi.spyOn(bleLog, 'info').mockImplementation(() => {});
+      const debug = vi.spyOn(bleLog, 'debug').mockImplementation(() => {});
+      const watcher = await setup({ autoConnect: true, target: MAC });
+      const heldAt = await autonomousThenQuiet();
+
+      // Firmware that has not seen the hold: it connects anyway.
+      await advance(100_000);
+      autonomous();
+      await advance(10);
+      expect(lines(debug)).toContain(
+        `Autonomous connect for ${MAC} while it is held back, running the session`,
+      );
+      rejected();
+      await advance(60_000);
+      expect(lines(info).filter((l) => l.includes('not connecting to it'))).toHaveLength(2);
+
+      // The restarted hold, not the first, decides when the scale is given back.
+      await advance(heldAt + HOLD_MS + 1_000 - Date.now());
+      scan();
+      await advance(10);
+      expect(configs().at(-1)).toMatchObject({ scales: [] });
+      await watcher.stop();
+    });
+
+    it('retries giving the scale back on the next advertisement when the publish fails', async () => {
+      vi.spyOn(bleLog, 'info').mockImplementation(() => {});
+      const debug = vi.spyOn(bleLog, 'debug').mockImplementation(() => {});
+      const { getHeldMacs } = await import('../../src/ble/handler-mqtt-proxy/client.js');
+      const watcher = await setup({ autoConnect: false, target: MAC });
+      const heldAt = await heardThenQuiet();
+
+      failConfigPublishes(1);
+      await advance(heldAt + HOLD_MS + 1 - Date.now());
+      scan();
+      await advance(10);
+      // The attempt was made and failed: the scale is still counted as held.
+      expect(configs()).toHaveLength(1);
+      expect(getHeldMacs()).toEqual([MAC]);
+      expect(lines(debug).some((l) => l.includes(`Could not give ${MAC} back to the ESP32`))).toBe(
+        true,
+      );
+
+      scan();
+      await advance(10);
+      expect(configs()).toHaveLength(2);
+      expect(configs().at(-1)).toMatchObject({ scales: [MAC] });
+      expect(getHeldMacs()).toEqual([]);
+      await watcher.stop();
+    });
+
+    it('retries after a release publish that never settles', async () => {
+      vi.spyOn(bleLog, 'info').mockImplementation(() => {});
+      const { getHeldMacs } = await import('../../src/ble/handler-mqtt-proxy/client.js');
+      const watcher = await setup({ autoConnect: false, target: MAC });
+      const heldAt = await heardThenQuiet();
+
+      stallConfigPublish();
+      await advance(heldAt + HOLD_MS + 1 - Date.now());
+      scan();
+      await advance(5_000);
+      expect(getHeldMacs()).toEqual([MAC]);
+      expect(configs()).toHaveLength(1);
+
+      scan();
+      await advance(10);
+      expect(configs()).toHaveLength(2);
+      expect(configs().at(-1)).toMatchObject({ scales: [MAC] });
+      expect(getHeldMacs()).toEqual([]);
+      await watcher.stop();
+    });
+
+    it('keeps a new hold that started while the release was still publishing', async () => {
+      const info = vi.spyOn(bleLog, 'info').mockImplementation(() => {});
+      const debug = vi.spyOn(bleLog, 'debug').mockImplementation(() => {});
+      const { getHeldMacs } = await import('../../src/ble/handler-mqtt-proxy/client.js');
+      const watcher = await setup({ autoConnect: true, target: MAC });
+      const heldAt = await autonomousThenQuiet();
+
+      // A session already running when the first hold runs out, ending 1 s after it.
+      await advance(heldAt + HOLD_MS - 59_000 - Date.now());
+      autonomous();
+      await advance(10);
+      rejected();
+      await advance(heldAt + HOLD_MS + 1 - Date.now());
+      const letThrough = stallConfigPublish();
+      scan();
+      await advance(2_000);
+      expect(lines(info).filter((l) => l.includes('not connecting to it'))).toHaveLength(2);
+
+      letThrough();
+      await advance(10);
+      scan();
+      await advance(10);
+      expect(connects()).toEqual([]);
+      expect(getHeldMacs()).toEqual([MAC]);
+      expect(configs().at(-1)).toMatchObject({ scales: [] });
+      expect(lines(debug)).not.toContain(`The hold on ${MAC} has ended`);
+      await watcher.stop();
+    });
+
+    it('lists the scale again on the next start when the release at stop() failed', async () => {
+      vi.spyOn(bleLog, 'info').mockImplementation(() => {});
+      vi.spyOn(bleLog, 'debug').mockImplementation(() => {});
+      const { getHeldMacs } = await import('../../src/ble/handler-mqtt-proxy/client.js');
+      const watcher = await setup({ autoConnect: false, target: MAC });
+      await heardThenQuiet();
+      failConfigPublishes(1);
+      await watcher.stop();
+      expect(getHeldMacs()).toEqual([MAC]);
+
+      const next = await setup({ autoConnect: false, target: MAC });
+      expect(configs().at(-1)).toMatchObject({ scales: [MAC] });
+      expect(getHeldMacs()).toEqual([]);
+      await next.stop();
+    });
+
+    // A dual-mode scale, or a reload that swaps the adapter, makes the next
+    // advertisement something other than a GATT candidate. The scale must still
+    // be handed back, or it stays out of the retained list for good.
+    it('gives the scale back on a broadcast advertisement too, and still reads it', async () => {
+      vi.spyOn(bleLog, 'info').mockImplementation(() => {});
+      const watcher = await setup({ autoConnect: false, target: MAC });
+      const heldAt = await heardThenQuiet();
+      expect(configs().at(-1)).toMatchObject({ scales: [] });
+
+      watcher.updateConfig({
+        adapters: [createBroadcastAdapter()],
+        targetMac: MAC,
+        profile: PROFILE,
+      });
+      await advance(heldAt + HOLD_MS + 1 - Date.now());
+      const reading = watcher.nextReading();
+      mockClient._simulateMessage(
+        `${PREFIX}/scan/results`,
+        JSON.stringify([
+          {
+            address: MAC,
+            name: 'x',
+            rssi: -50,
+            services: [],
+            manufacturer_id: 0xffff,
+            manufacturer_data: mfrHex(7500),
+          },
+        ]),
+      );
+      await advance(10);
+      expect((await reading).reading.weight).toBe(75);
+      expect(configs().at(-1)).toMatchObject({ scales: [MAC] });
+      await watcher.stop();
+    });
+
+    // The deferral counter is reset once, when the hold really ends. A reset on
+    // every retry would keep it at one while the broker refuses, and the
+    // fallback of #231 would never fire.
+    it('keeps counting deferrals while the release keeps failing, so the #231 fallback still fires', async () => {
+      const warn = vi.spyOn(bleLog, 'warn').mockImplementation(() => {});
+      vi.spyOn(bleLog, 'info').mockImplementation(() => {});
+      const watcher = await setup({ autoConnect: true, target: MAC });
+      const heldAt = await autonomousThenQuiet();
+
+      failConfigPublishes(Infinity);
+      await advance(heldAt + HOLD_MS + 1 - Date.now());
+      for (let i = 0; i < 2; i++) {
+        scan();
+        await advance(10);
+      }
+      expect(connects()).toEqual([]);
+      scan();
+      await advance(10);
+      expect(lines(warn).filter((l) => l.includes('falling back'))).toHaveLength(1);
+      expect(connects()).toEqual([MAC]);
+      await watcher.stop();
+    });
+
+    it('starts counting deferrals again once the release has gone through', async () => {
+      const warn = vi.spyOn(bleLog, 'warn').mockImplementation(() => {});
+      vi.spyOn(bleLog, 'info').mockImplementation(() => {});
+      const debug = vi.spyOn(bleLog, 'debug').mockImplementation(() => {});
+      const watcher = await setup({ autoConnect: true, target: MAC });
+      const heldAt = await autonomousThenQuiet();
+
+      // First attempt fails, the second goes through between the 2nd and 3rd advertisement.
+      failConfigPublishes(1);
+      await advance(heldAt + HOLD_MS + 1 - Date.now());
+      for (let i = 0; i < 3; i++) {
+        scan();
+        await advance(10);
+      }
+      expect(lines(warn).filter((l) => l.includes('falling back'))).toEqual([]);
+      expect(lines(debug).filter((l) => l.includes('(defer 1/3)'))).toHaveLength(2);
+      expect(connects()).toEqual([]);
+      await watcher.stop();
+    });
+
+    // The session ends after stop() began: nothing may start a hold, because
+    // nobody would hand the scale back.
+    it('starts no hold for a session that ends after stop() was called', async () => {
+      vi.spyOn(bleLog, 'info').mockImplementation(() => {});
+      vi.spyOn(bleLog, 'warn').mockImplementation(() => {});
+      const { getHeldMacs } = await import('../../src/ble/handler-mqtt-proxy/client.js');
+      const watcher = await setup({ autoConnect: false, target: MAC });
+      scan();
+      await advance(10);
+      rejected();
+      await advance(1_000);
+
+      await watcher.stop();
+      const configsAtStop = configs().length;
+      await advance(70_000);
+
+      expect(configs()).toHaveLength(configsAtStop);
+      expect(getHeldMacs()).toEqual([]);
+    });
+
+    it('starts no hold for a session that ends while stop() is still unsubscribing', async () => {
+      vi.spyOn(bleLog, 'info').mockImplementation(() => {});
+      vi.spyOn(bleLog, 'warn').mockImplementation(() => {});
+      const { getHeldMacs } = await import('../../src/ble/handler-mqtt-proxy/client.js');
+      const watcher = await setup({ autoConnect: false, target: MAC });
+      scan();
+      await advance(10);
+      rejected();
+      const configsBefore = configs().length;
+      const disconnects = () => published().filter((c) => c[0] === `${PREFIX}/disconnect`).length;
+      // The first unsubscribe outlasts the session's idle timeout; the rest answer at once.
+      mockClient.unsubscribeAsync.mockImplementationOnce(
+        () => new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 70_000)),
+      );
+      // The session is still running when stop() is called.
+      expect(disconnects()).toBe(0);
+
+      let settled = false;
+      const stopped = watcher.stop().then(() => {
+        settled = true;
+      });
+      await advance(60_000);
+      // It ended on its idle timeout while stop() was still unsubscribing.
+      expect(disconnects()).toBe(1);
+      expect(settled).toBe(false);
+      await advance(10_000);
+      await stopped;
+
+      expect(configs()).toHaveLength(configsBefore);
+      expect(getHeldMacs()).toEqual([]);
+    });
+
+    it.each([
+      ['refuses the publish', false],
+      ['never answers the publish', true],
+    ])('still holds, and still disconnects, when the broker %s', async (_what, hangs) => {
+      const info = vi.spyOn(bleLog, 'info').mockImplementation(() => {});
+      vi.spyOn(bleLog, 'debug').mockImplementation(() => {});
+      const watcher = await setup({ autoConnect: false, target: MAC });
+      const wired = mockClient.publishAsync;
+      mockClient.publishAsync = vi.fn(async (topic: string, payload?: string | Buffer) => {
+        if (topic === `${PREFIX}/config`) {
+          if (hangs) return new Promise<undefined>(() => {});
+          throw new Error('broker busy');
+        }
+        return wired(topic, payload);
+      });
+      const disconnects = () => published().filter((c) => c[0] === `${PREFIX}/disconnect`).length;
+
+      scan();
+      await advance(10);
+      rejected();
+      await advance(60_000);
+      expect(lines(info).filter((l) => l.includes('not connecting to it'))).toHaveLength(1);
+      // A refused publish costs nothing; a silent one costs at most 5 s.
+      expect(disconnects()).toBe(hangs ? 0 : 1);
+      await advance(5_000);
+      expect(disconnects()).toBe(1);
+
+      scan();
+      await advance(10);
+      expect(connects()).toEqual([MAC]);
+      // The shutdown release meets the same broker and gives up after 2 s.
+      const stopped = watcher.stop();
+      await advance(3_000);
+      await stopped;
+    });
+
+    it('ends a hold when the clock steps back instead of stretching it', async () => {
+      vi.spyOn(bleLog, 'info').mockImplementation(() => {});
+      const watcher = await setup({ autoConnect: false, target: MAC });
+      await heardThenQuiet();
+      vi.setSystemTime(Date.now() - 3_600_000);
+      scan();
+      await advance(10);
+      expect(connects()).toEqual([MAC, MAC]);
+      expect(configs().at(-1)).toMatchObject({ scales: [MAC] });
+      await watcher.stop();
     });
   });
 

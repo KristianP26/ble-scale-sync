@@ -268,13 +268,15 @@ export async function run(argv: readonly string[]): Promise<void> {
     }
     if (
       (ctx.config.runtime?.no_reading_rescan_delay ?? 0) > 0 &&
-      (!initialResolved.continuousMode || resolveHandlerKey(ctx.bleHandler) !== 'node-ble')
+      (!initialResolved.continuousMode ||
+        !['node-ble', 'mqtt-proxy'].includes(resolveHandlerKey(ctx.bleHandler)))
     ) {
-      // Only the node-ble poll loop tags a session that heard the scale (#475),
-      // and a single run has no next session to wait for.
+      // Only the node-ble poll loop and the mqtt-proxy watcher tag a session that
+      // heard the scale (#475, #577), and a single run has no next session to
+      // wait for.
       log.warn(
         'runtime.no_reading_rescan_delay only applies in continuous mode on the built-in Linux ' +
-          'BlueZ transport (node-ble); ignored.',
+          'BlueZ transport (node-ble) and the ESP32 proxy (mqtt-proxy); ignored.',
       );
     }
 

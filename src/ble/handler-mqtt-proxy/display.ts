@@ -1,6 +1,6 @@
 import type { MqttProxyConfig } from '../../config/schema.js';
 import type { ScaleAdapter } from '../../interfaces/scale-adapter.js';
-import { bleLog } from '../types.js';
+import { bleLog, withTimeout } from '../types.js';
 import { readsFromAdvertisement } from '../advertisement.js';
 import { topics } from './topics.js';
 import {
@@ -16,17 +16,31 @@ import {
   addPassiveMac,
   removePassiveMac,
   getPassiveMacs,
+  addHeldMac,
+  removeHeldMac,
+  getHeldMacs,
 } from './client.js';
+
+/**
+ * Bound on telling the ESP32 about a hold or its end: a stuck broker must not
+ * delay a session's disconnect or leave a release pending for good.
+ */
+export const HOLD_PUBLISH_TIMEOUT_MS = 5_000;
 
 export async function publishConfig(
   config: MqttProxyConfig,
-  scales: string[],
+  knownScales: string[],
   users?: DisplayUser[],
   passive?: string[],
 ): Promise<void> {
   const t = topics(config.topic_prefix, config.device_id);
   const { client, ephemeral } = await getClient(config);
   try {
+    // Held scales (#577) are left out: the firmware connects and beeps only for
+    // listed MACs, old firmware included. Read after the client lookup, so a
+    // hold that ended meanwhile is not applied.
+    const held = getHeldMacs();
+    const scales = knownScales.filter((mac) => !held.includes(mac.toUpperCase()));
     const payload: Record<string, unknown> = { scales };
     if (users && users.length > 0) {
       payload.users = users;
@@ -61,6 +75,11 @@ export async function publishConfig(
   }
 }
 
+/** Publish the config for every scale known to this process. */
+function publishKnownScales(config: MqttProxyConfig): Promise<void> {
+  return publishConfig(config, getDiscoveredMacs(), getDisplayUsers(), getPassiveMacs());
+}
+
 /**
  * Register a discovered scale MAC and publish the updated set to the ESP32.
  * Called after a successful adapter match so the ESP32 can beep on future scans.
@@ -93,7 +112,44 @@ export async function registerScaleMac(
       removePassiveMac(upper);
     }
   }
-  await publishConfig(config, getDiscoveredMacs(), getDisplayUsers(), getPassiveMacs());
+  await publishKnownScales(config);
+}
+
+/**
+ * Leave a scale out of the ESP32's list while the host holds it (#577).
+ *
+ * Published only for a discovered MAC. After a restart without `ble.scale_mac`
+ * the set is empty, and publishing it would wipe the retained list, other scales
+ * included. The hold is then host-only: the ESP32 may keep connecting until a
+ * reading or `ble.scale_mac`, and each such session restarts the hold.
+ */
+export async function holdScaleMac(config: MqttProxyConfig, mac: string): Promise<void> {
+  addHeldMac(mac);
+  if (!hasDiscoveredMac(mac)) return;
+  await publishKnownScales(config);
+}
+
+/**
+ * Give the scales back when their hold ends, or at shutdown. A publish that
+ * fails or times out puts them back under hold, so a retry has something to
+ * publish. A MAC never discovered was not in the list and needs no publish.
+ */
+export async function endScaleMacHold(
+  config: MqttProxyConfig,
+  macs: readonly string[],
+): Promise<void> {
+  const released = macs.filter((mac) => removeHeldMac(mac));
+  if (!released.some((mac) => hasDiscoveredMac(mac))) return;
+  try {
+    await withTimeout(
+      publishKnownScales(config),
+      HOLD_PUBLISH_TIMEOUT_MS,
+      'Giving the held scales back to the ESP32 timed out',
+    );
+  } catch (err) {
+    for (const mac of released) addHeldMac(mac);
+    throw err;
+  }
 }
 
 export async function publishBeep(

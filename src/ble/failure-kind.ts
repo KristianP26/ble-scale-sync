@@ -20,9 +20,10 @@
  *                    cycle still takes the failure backoff: it was a real
  *                    connect to the scale (at least
  *                    runtime.no_reading_rescan_delay after an idle timeout,
- *                    #475). A session that heard nothing stays
- *                    'wedge-suspect', since a deaf notification path is what
- *                    a restart fixes.
+ *                    #475). On the mqtt-proxy watcher the same tag starts a
+ *                    hold on that scale instead (#577). A session that heard
+ *                    nothing stays 'wedge-suspect', since a deaf notification
+ *                    path is what a restart fixes.
  *
  * Scales like Renpho only advertise while in use, so a `Device not found`
  * timeout is the EXPECTED idle state. The watchdog previously counted every such

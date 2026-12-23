@@ -68,7 +68,32 @@ describe('createReadingSource (#246)', () => {
       'AA:BB:CC:DD:EE:FF',
       PROFILE,
       AUTH,
+      undefined,
     ]);
+  });
+
+  // #577: the runtime's no-reading policy reaches the mqtt-proxy watcher, and no other.
+  it('mqtt-proxy passes noReadingHold as the sixth ctor arg; esphome-proxy does not take it', async () => {
+    const noReadingHold = () => ({ ms: 1000, label: 'x' });
+    const mqttPlan = await createReadingSource({
+      bleHandler: 'mqtt-proxy',
+      mqttProxy: { broker_url: 'x' } as never,
+      adapters: ADAPTERS,
+      profile: PROFILE,
+      noReadingHold,
+    });
+    if (mqttPlan.kind !== 'watcher') throw new Error('expected a watcher');
+    expect((mqttPlan.watcher as unknown as { args: unknown[] }).args[5]).toBe(noReadingHold);
+
+    const esphomePlan = await createReadingSource({
+      bleHandler: 'esphome-proxy',
+      esphomeProxy: { host: 'h' } as never,
+      adapters: ADAPTERS,
+      profile: PROFILE,
+      noReadingHold,
+    });
+    if (esphomePlan.kind !== 'watcher') throw new Error('expected a watcher');
+    expect((esphomePlan.watcher as unknown as { args: unknown[] }).args).toHaveLength(5);
   });
 
   it('esphome-proxy returns a watcher with 5 ctor args (scaleAuth forwarded) + esphome prefix', async () => {
