@@ -7,4 +7,4 @@ pyyaml==6.0.4
 # Transitive (garminconnect). Pinned as well: its cffi dependency has no
 # linux/arm/v7 wheel and is compiled from source there, so an unannounced
 # release can break that build.
-curl_cffi==0.17.0
+curl_cffi==0.17.1
